@@ -1,3 +1,6 @@
+import { sweep, publishMenu, handout, pickupCode } from "./operations.js";
+import { orderingWindow } from "../../employee/schedule.js";
+import { rows } from "./database.js";
 import Fastify from "fastify";
 import serve from "@fastify/static";
 import { fileURLToPath } from "node:url";
@@ -37,6 +40,7 @@ const body = object({
     items: object({ id: integer(0, catalog.length - 1), count: integer(1, 9) }),
   },
 });
+body.properties.revision = integer(0, 2147483647);
 body.properties.join = integer(1, 999999999);
 body.properties.simulated = integer(0, 100000);
 import cookie from "@fastify/cookie";
@@ -50,7 +54,47 @@ export async function build({ db, clock = () => new Date() }) {
   });
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
-  app.addHook("onClose", async () => db.close());
+  let timer,
+    stopped = false,
+    running;
+  const tick = async () => {
+    if (stopped) return;
+    try {
+      running = sweep(db, clock());
+      await running;
+    } catch {
+      console.error(
+        "Не удалось передать заказы на кухню. Повтор через минуту.",
+      );
+    } finally {
+      if (!stopped) {
+        timer = setTimeout(
+          tick,
+          Math.min(60000, orderingWindow(clock()).refreshIn + 10),
+        );
+        timer.unref();
+      }
+    }
+  };
+  app.addHook("onReady", async () => {
+    for (const o of await rows(
+      db,
+      "SELECT id FROM lunches WHERE status='delivered' AND pickup IS NULL AND NOT(flow ? 'received')",
+    ))
+      await rows(
+        db,
+        "UPDATE lunches SET pickup=$1 WHERE id=$2 AND pickup IS NULL AND NOT(flow ? 'received')",
+        pickupCode(),
+        o.id,
+      );
+    await tick();
+  });
+  app.addHook("onClose", async () => {
+    stopped = true;
+    clearTimeout(timer);
+    await running?.catch(() => {});
+    await db.close();
+  });
   app.addHook("onRequest", async (req, res) => {
     res.headers({
       "Cache-Control": "no-store",
@@ -105,7 +149,70 @@ export async function build({ db, clock = () => new Date() }) {
         if (!/^[1-9]\d{0,8}$/.test(req.params.id)) reject("Не найдено", 404);
         return Number(req.params.id);
       };
-      api.get("/me", current);
+      api.get("/me", async (req) => {
+        if (["owner", "kitchen"].includes(req.user.role))
+          await sweep(db, clock());
+        return current(req);
+      });
+      const entry = object({
+        id: integer(0, catalog.length - 1),
+        name: { type: "string", minLength: 1, maxLength: 80 },
+        weight: { type: "string", minLength: 1, maxLength: 24 },
+        price: integer(1, 10000),
+        category: integer(1, 6),
+        hidden: { type: "boolean" },
+      });
+      api.put(
+        "/menu",
+        {
+          bodyLimit: 65536,
+          onRequest: allow("owner"),
+          schema: {
+            body: object({
+              days: {
+                type: "array",
+                minItems: 1,
+                maxItems: 7,
+                items: object({
+                  date: body.properties.date,
+                  revision: body.properties.revision,
+                  entries: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: catalog.length,
+                    items: entry,
+                  },
+                }),
+              },
+            }),
+          },
+        },
+        async (req) => {
+          await publishMenu(db, req.user, req.body.days, catalog, clock);
+          return current(req);
+        },
+      );
+      for (const action of ["issue", "missed"]) {
+        api.post(
+          "/orders/:id/" + action,
+          {
+            config: { rateLimit: { max: 90, timeWindow: 60000 } },
+            onRequest: allow("owner"),
+            schema: {
+              body: object(
+                action === "issue"
+                  ? { code: { type: "string", pattern: "^[0-9A-F]{16}$" } }
+                  : {},
+              ),
+            },
+          },
+          async (req) => {
+            await handout(db, req.user, id(req), req.body.code, clock);
+            return current(req);
+          },
+        );
+      }
+
       api.post(
         "/orders",
         { onRequest: allow("staff"), schema: { body } },

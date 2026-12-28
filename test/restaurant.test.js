@@ -73,3 +73,24 @@ test("Restaurant inline acceptance, back, failure, retry and kitchen handoff", a
   assert.equal(document.querySelectorAll(".pack").length, 2);
   assert.match(document.querySelector(".plan").textContent, /Суп × 2/);
 });
+test("Excel menu round trip and duplicate positions", async (t) => {
+  const { sheet, readSheet } = await import("../employee/week.js");
+  const { workbook } = await import("../employee/reports.js");
+  const { window } = new JSDOM();
+  globalThis.DOMParser = window.DOMParser;
+  t.after(() => {
+    delete globalThis.DOMParser;
+    window.close();
+  });
+  const data = {
+    dates: ["2027-01-10"],
+    dishes: [
+      { id: 0, name: "Суп & хлеб", weight: "300 г", price: 210, category: 2 },
+    ],
+    soldOut: {},
+  };
+  const records = sheet(data);
+  const published = readSheet(workbook(records), data);
+  assert.equal(published[0].entries[0].name, "Суп & хлеб");
+  assert.throws(() => readSheet(workbook([...records, records[1]]), data));
+});

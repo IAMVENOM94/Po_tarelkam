@@ -62,3 +62,15 @@ CREATE TABLE IF NOT EXISTS claims (
  reason text NOT NULL, state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','accepted','declined')),
  created timestamptz NOT NULL DEFAULT now(), resolved timestamptz
 );
+
+CREATE TABLE IF NOT EXISTS daily_menu (
+ restaurant integer NOT NULL, date date NOT NULL,
+ entries jsonb NOT NULL, revision integer NOT NULL DEFAULT 1,
+ PRIMARY KEY (restaurant,date)
+);
+ALTER TABLE lunches ADD COLUMN IF NOT EXISTS pickup text;
+CREATE INDEX IF NOT EXISTS due_orders ON lunches(date) WHERE status='new';
+CREATE TABLE IF NOT EXISTS kitchen_handoffs (
+ lunch integer PRIMARY KEY REFERENCES lunches(id) ON DELETE CASCADE,
+ transferred timestamptz NOT NULL DEFAULT now()
+);

@@ -1144,3 +1144,54 @@ dialog {
   height: auto;
   max-width: 100%;
 }
+
+.weekly {
+  margin: 18px 0;
+}
+.weekly input[type="file"] {
+  display: block;
+  margin: 14px 0;
+  max-width: 100%;
+}
+.pickupPass {
+  background: #edf5ee;
+  text-align: center;
+  padding: 16px;
+  border-radius: 16px;
+}
+.pickupPass summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+.pickupPass svg {
+  width: 205px;
+  max-width: 100%;
+  margin: 12px auto;
+  background: white;
+}
+.pickupPass b {
+  letter-spacing: 1px;
+}
+.batch video {
+  max-width: 100%;
+  width: 320px;
+  border-radius: 14px;
+}
+.weekly [hidden],
+.batch video[hidden] {
+  display: none;
+}
+.inventory .tabs {
+  flex-wrap: wrap;
+}
+
+#readyPass:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+#readyPass .deskAction {
+  height: auto;
+  min-height: 44px;
+}

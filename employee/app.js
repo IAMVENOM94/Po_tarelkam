@@ -1,3 +1,5 @@
+import { daily } from "./operations.js";
+import { pass } from "./pickup.js";
 import { reasons, decisions } from "./benefits.js";
 const el = (id) => document.getElementById(id);
 const [
@@ -41,7 +43,12 @@ let state,
 let selectedInvite = null;
 const favs = new Set(),
   carts = {};
-const key = () => state.dates[day] + "-" + r;
+const key = () =>
+  state.dates[day] +
+  "-" +
+  r +
+  "-" +
+  (state.menus?.[state.dates[day]]?.revision || 0);
 const getCart = () => (carts[key()] ??= {});
 const used = () => state.budgets[day].cap - state.budgets[day].available;
 const exists = () =>
@@ -100,16 +107,28 @@ function render(next) {
     }
   }, state.refreshIn + 100);
 
+  const ready = el("readyPass");
+  ready.replaceChildren();
+  for (const o of state.orders.filter(
+    (o) => o.pickup && !o.flow.received && o.status === "delivered",
+  )) {
+    const b = document.createElement("button");
+    b.className = "deskAction";
+    b.textContent = "QR для выдачи №" + o.id + " · " + label(o.date);
+    b.onclick = () => {
+      popup(
+        "Выдача обеда №" + o.id,
+        [],
+        null,
+        names[o.restaurant] + " · " + label(o.date),
+      );
+      const qr = pass(o);
+      qr.open = true;
+      modal.lastChild.before(qr);
+    };
+    ready.append(b);
+  }
   names = state.restaurants;
-  menu = [];
-  for (const x of state.catalog)
-    menu[x.id] = [
-      escapeText(x.name),
-      x.price,
-      escapeText(x.weight),
-      x.photo,
-      x.category,
-    ];
   dates = state.dates.map(label);
   buttons.forEach((b, i) => (b.textContent = dates[i]));
   profile.textContent = state.name
@@ -232,19 +251,9 @@ function historyView() {
         modal.lastChild.before(request);
       }
     }
-    if (o.status === "delivered" && !o.flow?.received) {
-      const receive = document.createElement("button");
-      receive.textContent = "Подтвердить получение №" + o.id;
-      receive.onclick = async () => {
-        try {
-          render(await api("orders/" + o.id + "/receive", "POST"));
-          modal.close();
-          historyView();
-        } catch (err) {
-          alert(err.message);
-        }
-      };
-      modal.lastChild.before(receive);
+    if (o.status === "delivered" && !o.flow?.received && o.pickup) {
+      if (o.flow.missed) p.textContent += " · Не забрали";
+      modal.lastChild.before(pass(o));
     }
     if (o.party) p.textContent = "Вместе №" + o.party + " · " + p.textContent;
     if (o.status === "new" && state.dates.includes(o.date)) {
@@ -322,6 +331,7 @@ async function send(id) {
       : await api("orders", "POST", {
           date,
           restaurant,
+          revision: state.menus?.[date]?.revision || 0,
           items,
           simulated,
           join,
@@ -436,6 +446,19 @@ const buttons = Array.from(document.querySelectorAll(".days button")).slice(
 function chooseDay(d) {
   day = dates.indexOf(d);
   if (day < 0) return;
+  menu = [];
+  for (const x of daily(
+    state.catalog,
+    state.menus?.[state.dates[day]]?.entries,
+  ))
+    menu[x.id] = [
+      escapeText(x.name),
+      x.price,
+      escapeText(x.weight),
+      x.photo,
+      x.category,
+    ];
+
   const start = Math.max(0, day - 1);
   buttons.forEach((b, i) => {
     const index = start + i;

@@ -1,3 +1,6 @@
+import { daily } from "./operations.js";
+import { editor } from "./week.js";
+import { issuePanel } from "./pickup.js";
 import { plans, reasons, decisions } from "./benefits.js";
 import { batchKey, settlement, portions } from "./flow.js";
 import { download, printSheet } from "./reports.js";
@@ -75,7 +78,14 @@ export function dashboard(initial, api, logout) {
       root.inert = false;
     }
   }
+  let refresh;
   function draw() {
+    clearTimeout(refresh);
+    if (data.refreshIn && ["owner", "kitchen"].includes(data.role))
+      refresh = setTimeout(() => {
+        if (notice.isConnected && !root.hidden && !root.inert) run();
+      }, data.refreshIn + 800);
+
     const { role, name, company, restaurants, restaurant, people } = data;
     const list = data.orders || data.summary;
     const top = node("header");
@@ -207,8 +217,9 @@ export function dashboard(initial, api, logout) {
               "paperBtn",
             ),
       );
+      panel.append(editor(data, selected, run));
       const menu = node("div", null, "inventoryList");
-      for (const dish of data.dishes) {
+      for (const dish of daily(data.dishes, data.menus?.[selected]?.entries)) {
         const row = node("div", null, "stockRow"),
           img = node("img");
         img.alt = "";
@@ -246,6 +257,11 @@ export function dashboard(initial, api, logout) {
     }
     if (people) main.append(accountPanel(data, run), groupPanel(people, run));
     if (role === "service") claimsPanel(main, data.claims, run);
+    if (
+      ["admin", "owner"].includes(role) &&
+      visible.some((o) => o.status === "delivered")
+    )
+      main.append(issuePanel(visible, role, run));
     batches(main, data, visible, run, filter);
     if (role === "kitchen") {
       if (!visible.length)
@@ -360,6 +376,8 @@ export function dashboard(initial, api, logout) {
       if (o.flow?.sent && o.status === "ready")
         right.firstChild.textContent = "В пути";
       if (o.flow?.received) right.append(node("span", "Получен", "pillStatus"));
+      if (o.flow?.missed && !o.flow.received)
+        right.append(node("span", "Не забрали", "pillStatus"));
       box.append(info, right);
       main.append(box);
     }
@@ -434,6 +452,8 @@ function batches(main, data, visible, run, filter) {
       node("h3", headingText),
       node("p", address + " · Пакетов: " + orders.length),
     );
+    if (flow.automatic)
+      box.append(node("p", "Автоматически передано на кухню по сроку 08:00"));
     const controls = node("div", null, "batchControls");
     const action = (text, name) =>
       controls.append(

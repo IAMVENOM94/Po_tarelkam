@@ -1,3 +1,5 @@
+import { pickupCode } from "./operations.js";
+import { daily } from "../../employee/operations.js";
 import { budget, balance, checkPolicy } from "../../employee/benefits.js";
 import { actions, transition } from "../../employee/flow.js";
 import menu from "./menu.json" with { type: "json" };
@@ -120,6 +122,19 @@ export async function view(db, user, clock) {
   }
   const window = orderingWindow(clock());
   const { dates } = window;
+  base.refreshIn = window.refreshIn;
+  if (role === "owner" || role === "staff")
+    base.menus = Object.fromEntries(
+      (
+        await rows(
+          db,
+          "SELECT date::text,entries,revision FROM daily_menu WHERE restaurant=$1 AND date BETWEEN $2 AND $3",
+          restaurant,
+          dates[0],
+          dates.at(-1),
+        )
+      ).map((m) => [m.date, m]),
+    );
   const soldOut = {};
   if (role === "staff" || role === "owner") {
     for (const item of await rows(
@@ -178,7 +193,7 @@ export async function view(db, user, clock) {
       soldOut,
       orders: await rows(
         db,
-        `SELECT ${fields},lines,total,corporate FROM lunches WHERE company=$1 AND employee=$2 AND status!='cancelled' ORDER BY id DESC`,
+        `SELECT ${fields},lines,total,corporate,CASE WHEN status='delivered' AND NOT(flow ? 'received') THEN pickup END AS pickup FROM lunches WHERE company=$1 AND employee=$2 AND status!='cancelled' ORDER BY id DESC`,
         company,
         id,
       ),
@@ -255,13 +270,19 @@ export async function availability(db, user, { id, date, hidden }, clock) {
       date,
       id,
     );
+    await rows(
+      tx,
+      "INSERT INTO daily_menu(restaurant,date,entries) VALUES($1,$2,'[]') ON CONFLICT(restaurant,date) DO UPDATE SET revision=daily_menu.revision+1",
+      user.restaurant,
+      date,
+    );
     await event(tx, user, (hidden ? "stop:" : "resume:") + date, id);
   });
 }
 export async function create(
   db,
   user,
-  { date, restaurant, items, simulated = 0, join },
+  { date, restaurant, items, simulated = 0, join, revision },
   clock,
 ) {
   await db.transaction(async (tx) => {
@@ -298,8 +319,20 @@ export async function create(
       )
     )
       reject("Приём на поставку закрыт");
+    const published = await one(
+      tx,
+      "SELECT entries,revision FROM daily_menu WHERE date=$1 AND restaurant=$2",
+      date,
+      restaurant,
+    );
+    if (
+      (revision ?? 0) !== (published?.revision ?? 0) &&
+      published?.entries.length
+    )
+      reject("Меню изменилось. Проверьте блюда и цены заново.");
+    const active = daily(catalog, published?.entries);
     const lines = items.map(({ id, count }) => {
-      const dish = catalog[id];
+      const dish = active[id];
       if (!dish || dish.restaurant !== restaurant)
         reject("Блюдо недоступно", 400);
       return { name: dish.name, price: dish.price, count };
@@ -445,6 +478,13 @@ export async function advance(db, user, id, action, payload) {
         JSON.stringify(o.flow),
         o.id,
       );
+      if (action === "deliver")
+        await rows(
+          tx,
+          "UPDATE lunches SET pickup=$1 WHERE id=$2",
+          pickupCode(),
+          o.id,
+        );
       await event(tx, user, action, o.id);
     }
   });

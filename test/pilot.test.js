@@ -241,7 +241,21 @@ test("Delivery is frozen, complete and settled once, restricted to its site", as
   );
   assert.equal((await call("a")).json().claims[0].state, "accepted");
   assert.equal((await call("c")).json().claims.length, 0);
-  assert.equal((await step("a", "receive")).statusCode, 200);
+  assert.equal((await step("a", "receive")).statusCode, 404);
+  const code = (await call("a")).json().orders[0].pickup;
+  assert.match(code, /^[A-F0-9]{16}$/);
+  assert.equal((await call("o")).json().orders[0].pickup, undefined);
+  assert.equal((await step("a", "issue", { code })).statusCode, 403);
+  assert.equal((await step("f", "issue", { code })).statusCode, 404);
+  assert.equal((await step("o", "issue", { code }, peer.id)).statusCode, 409);
+  assert.equal((await step("o", "missed", {})).statusCode, 200);
+  assert.ok((await call("a")).json().orders[0].flow.missed);
+  assert.equal((await step("o", "issue", { code })).statusCode, 200);
+  assert.equal((await step("o", "issue", { code })).statusCode, 409);
+  const collected = (await call("a")).json().orders[0];
+  assert.equal(collected.flow.received, true);
+  assert.equal(collected.flow.missed, undefined);
+  assert.equal(collected.pickup, null);
   assert.equal((await step("s", "verify")).statusCode, 409);
   assert.equal((await step("o", "submit")).statusCode, 200);
   const verified = (await step("s", "verify")).json();
@@ -290,6 +304,61 @@ test("Invitation scope and minimum for one delivery", async () => {
   );
   assert.equal((await call("c")).json().orders.length, 0);
   assert.equal((await call("c")).json().notices.length, 1);
+});
+
+test("08:00 handoff recovers once, skips short and future batches", async () => {
+  const { sweep } = await import("../backend/pilot/operations.js");
+  const { post } = fixture();
+  const placed = await post();
+  const id = placed.json().orders[0].id;
+  await post({ ...draft, date: "2026-12-29" });
+  await post({ ...draft, date: "2026-12-30" });
+  assert.equal(await sweep(db, now), 0);
+  now = new Date("2026-12-28T05:00:00Z");
+  const kitchen = (await call("k")).json();
+  assert.deepEqual(
+    kitchen.orders.map((o) => o.id),
+    [id],
+  );
+  assert.equal(kitchen.orders[0].flow.automatic, true);
+  assert.equal(await sweep(db, now), 0);
+  assert.equal(await sweep(db, new Date("2026-12-30T06:00:00Z")), 1);
+  assert.equal((await rows(db, "SELECT * FROM kitchen_handoffs")).length, 2);
+});
+test("Menu publishing is atomic, scoped and preserves previous order lines", async () => {
+  const date = "2027-01-02";
+  const entry = {
+    id: 0,
+    name: "Уха",
+    category: 2,
+    price: 250,
+    weight: "220 г",
+    hidden: false,
+  };
+  const day = { date, revision: 0, entries: [entry] };
+  const put = (key, days) => call(key, "/api/menu", { days }, "PUT");
+  assert.equal((await put("a", [day])).statusCode, 403);
+  assert.equal((await put("f", [day])).statusCode, 400);
+  assert.equal(
+    (await put("o", [day, { ...day, date: "2027-02-01" }])).statusCode,
+    409,
+  );
+  assert.equal((await put("o", [day])).statusCode, 200);
+  assert.equal((await put("o", [day])).statusCode, 409);
+  const { post } = fixture();
+  assert.equal((await post({ ...draft, date })).statusCode, 409);
+  const saved = await post({ ...draft, date, revision: 1 });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().orders[0].total, 250);
+  await put("o", [
+    { ...day, revision: 1, entries: [{ ...entry, price: 270 }] },
+  ]);
+  assert.equal((await call("a")).json().orders[0].lines[0].price, 250);
+  const another = await post();
+  assert.equal(
+    another.json().orders.find((x) => x.date === draft.date).total,
+    230,
+  );
 });
 test("Session cookie, logout, login limits and cross-origin checks", async () => {
   assert.equal(

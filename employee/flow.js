@@ -7,7 +7,7 @@ export const actions = {
   pack: "kitchen",
   dispatch: "owner",
   deliver: "owner",
-  receive: "staff",
+
   submit: "owner",
   verify: "service",
   approve: "admin",
@@ -75,10 +75,6 @@ export function transition(orders, id, action, payload = {}) {
       requireState(all("ready") && orders.every((o) => o.flow.sent));
       set("delivered");
       break;
-    case "receive":
-      requireState(target.status === "delivered" && !target.flow.received);
-      target.flow.received = true;
-      break;
     case "submit":
     case "verify":
     case "approve": {
@@ -93,5 +89,5 @@ export function transition(orders, id, action, payload = {}) {
     default:
       requireState(false);
   }
-  return ["pack", "receive"].includes(action) ? [target] : orders;
+  return action === "pack" ? [target] : orders;
 }
