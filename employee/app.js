@@ -1,3 +1,4 @@
+import { reasons, decisions } from "./benefits.js";
 const el = (id) => document.getElementById(id);
 const [
   login,
@@ -77,17 +78,38 @@ async function api(path, method = "GET", body) {
   if (!res.ok) throw Error(json.error || "Ошибка запроса");
   return json;
 }
+let refresh;
 function render(next) {
   const previous = state?.dates[day];
   state = next;
+  r = state.operator;
+  el("cutoff").textContent = state.closedToday
+    ? "На сегодня закрыто · До 08:00 в день обеда"
+    : "На сегодня до 08:00 · Казань";
+  clearTimeout(refresh);
+  refresh = setTimeout(async () => {
+    if (screen.hidden) return;
+    try {
+      const next = await api("me");
+      if (next.role === "staff" && !screen.hidden) {
+        if (modal.open) modal.close();
+        render(next);
+      }
+    } catch {
+      el("cutoff").textContent = "Обновите меню · Приём до 08:00";
+    }
+  }, state.refreshIn + 100);
+
   names = state.restaurants;
-  menu = state.catalog.map((x) => [
-    escapeText(x.name),
-    x.price,
-    escapeText(x.weight),
-    x.photo,
-    x.category,
-  ]);
+  menu = [];
+  for (const x of state.catalog)
+    menu[x.id] = [
+      escapeText(x.name),
+      x.price,
+      escapeText(x.weight),
+      x.photo,
+      x.category,
+    ];
   dates = state.dates.map(label);
   buttons.forEach((b, i) => (b.textContent = dates[i]));
   profile.textContent = state.name
@@ -140,6 +162,19 @@ function historyView() {
     null,
     state.orders.length ? "Заказы локального пилота" : "Заказов пока нет",
   );
+  for (const entry of state.notices || []) {
+    const notice = document.createElement("p");
+    notice.textContent =
+      "№" +
+      entry.id +
+      " · " +
+      label(entry.date) +
+      " · Отменён. Резерв снят." +
+      (entry.personal
+        ? " Тестовая доплата отменена (" + entry.personal + " ₽)."
+        : "");
+    modal.lastChild.before(notice);
+  }
   for (const o of state.orders) {
     const p = document.createElement("p");
     p.textContent =
@@ -164,6 +199,39 @@ function historyView() {
       (o.total - o.corporate) +
       " руб.";
     modal.lastChild.before(p);
+    if (o.status === "delivered" && (!o.employee || o.employee === 1)) {
+      const claim = state.claims?.find((c) => c.lunch === o.id);
+      if (claim)
+        p.textContent +=
+          "\n" + reasons[claim.reason] + " · " + decisions[claim.state];
+      else {
+        const request = document.createElement("button");
+        request.textContent = "Сообщить о проблеме №" + o.id;
+        request.onclick = () => {
+          modal.close();
+          popup(
+            "Обращение по заказу №" + o.id,
+            Object.values(reasons),
+            async (title) => {
+              try {
+                render(
+                  await api("orders/" + o.id + "/claim", "POST", {
+                    reason: Object.keys(reasons).find(
+                      (key) => reasons[key] === title,
+                    ),
+                  }),
+                );
+                historyView();
+              } catch (err) {
+                alert(err.message);
+              }
+            },
+            "Выберите причину, чтобы передать обращение оператору. Возврат денег автоматически не выполняется.",
+          );
+        };
+        modal.lastChild.before(request);
+      }
+    }
     if (o.status === "delivered" && !o.flow?.received) {
       const receive = document.createElement("button");
       receive.textContent = "Подтвердить получение №" + o.id;
@@ -309,12 +377,18 @@ const actions = {
     searchBox.hidden = !searchBox.hidden;
     searchBox.focus();
   },
-  venue: () => popup("Выберите столовую", names, chooseRest),
+
   menu: () =>
     popup("Меню", ["Все", "Избранное", "Мои заказы", "Оплата"], (x) =>
       ["Все", "Избранное"].includes(x) ? filterBy(x) : note(x),
     ),
-  date: () => popup("Дата доставки", dates, chooseDay),
+  date: () =>
+    popup(
+      "Выберите день обеда",
+      dates,
+      chooseDay,
+      "Заказ и отмена до 08:00 по Казани в день обеда. Можно выбрать любой из семи дней.",
+    ),
   clear() {
     delete carts[key()];
     draw();
@@ -359,23 +433,19 @@ const buttons = Array.from(document.querySelectorAll(".days button")).slice(
   0,
   3,
 );
-buttons.forEach((b, i) => (b.onclick = () => chooseDay(dates[i])));
 function chooseDay(d) {
   day = dates.indexOf(d);
+  if (day < 0) return;
+  const start = Math.max(0, day - 1);
   buttons.forEach((b, i) => {
-    b.classList.toggle("on", day === i);
-    b.style.display =
-      day === 2 && i === 2
-        ? "flex"
-        : day === 2 && i === 1 && innerWidth < 701
-          ? "none"
-          : "";
+    const index = start + i;
+    b.hidden = index >= dates.length;
+    b.textContent = dates[index] ?? "";
+    b.onclick = () => chooseDay(dates[index]);
+    b.classList.toggle("on", index === day);
+    b.setAttribute("aria-pressed", String(index === day));
   });
   draw();
-}
-function chooseRest(x) {
-  r = names.indexOf(x);
-  filterBy("Все");
 }
 function filterBy(x) {
   cat = x;
@@ -445,7 +515,7 @@ function draw() {
       label(invite.date);
     b.onclick = () => {
       selectedInvite = selectedInvite === invite.id ? null : invite.id;
-      r = invite.restaurant;
+
       chooseDay(dates[state.dates.indexOf(invite.date)]);
     };
     area.append(b);
@@ -471,7 +541,6 @@ function draw() {
     menu
       .map(([name, price, w, img, k], i) => {
         if (
-          state.catalog[i].restaurant !== r ||
           !(
             cat === "Все" ||
             cat === types[k] ||
@@ -508,7 +577,7 @@ function draw() {
     cover = Math.min(total, available),
     n = Object.values(c).reduce((a, b) => a + b, 0);
   basket.innerHTML =
-    '<div class="row"><h2>Ваш обед</h2><div class="flex"><button class="bin" aria-label="Очистить" data-action="clear"><svg   class="lucide lucide-trash-2"   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="currentColor"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <path d="M10 11v6" />   <path d="M14 11v6" />   <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />   <path d="M3 6h18" />   <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /> </svg></button><button class="mobile" data-action="cart"><svg   class="lucide lucide-x"   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="currentColor"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <path d="M18 6 6 18" />   <path d="m6 6 12 12" /> </svg></button></div></div><div class="flex slot"><svg   class="lucide lucide-truck"   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="currentColor"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2" />   <path d="M15 18H9" />   <path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14" />   <circle cx="17" cy="18" r="2" />   <circle cx="7" cy="18" r="2" /> </svg> Доставка в офис · 12:30–13:00</div>' +
+    '<div class="row"><h2>Ваш обед</h2><div class="flex"><button class="bin" aria-label="Очистить" data-action="clear"><svg   class="lucide lucide-trash-2"   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="currentColor"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <path d="M10 11v6" />   <path d="M14 11v6" />   <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />   <path d="M3 6h18" />   <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /> </svg></button><button class="mobile" data-action="cart"><svg   class="lucide lucide-x"   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="currentColor"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <path d="M18 6 6 18" />   <path d="m6 6 12 12" /> </svg></button></div></div><div class="flex slot"><svg   class="lucide lucide-truck"   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="currentColor"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2" />   <path d="M15 18H9" />   <path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14" />   <circle cx="17" cy="18" r="2" />   <circle cx="7" cy="18" r="2" /> </svg> Доставка на завод · 12:30–13:00</div>' +
     (ids
       .map(
         (i) =>

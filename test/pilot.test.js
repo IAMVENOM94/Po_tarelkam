@@ -12,7 +12,7 @@ import { seed, profiles } from "../backend/pilot/seed.js";
 import { before, after, beforeEach } from "node:test";
 let now, db, app, passwords;
 const cookies = {};
-const start = () => new Date("2026-12-28T07:29:59Z");
+const start = () => new Date("2026-12-28T04:59:59Z");
 const call = (
   key = "a",
   url = "/api/me",
@@ -117,27 +117,28 @@ test("Reject client prices, extra fields, duplicate items and wrong restaurant",
     assert.equal((await post({ ...draft, ...fields })).statusCode, 400);
   }
 });
-test("Daily cap across restaurants and single active order per location", async (t) => {
-  const { post } = fixture(t);
-  const results = await Promise.all([
-    post(),
-    post({ restaurant: 2, date: draft.date, items: [{ id: 18, count: 1 }] }),
-  ]);
+test("One assigned kitchen, one order per date, seven available days", async () => {
+  const { post } = fixture();
+  const me = (await call("a")).json();
+  assert.equal(me.operator, 0);
+  assert.equal(me.dates.length, 7);
+  assert.ok(me.catalog.length && me.catalog.every((x) => x.restaurant === 0));
+  assert.equal(
+    (await post({ ...draft, restaurant: 1, items: [{ id: 15, count: 1 }] }))
+      .statusCode,
+    400,
+  );
+  const results = await Promise.all([post(), post()]);
   assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 409]);
-  const cheap = { ...draft, restaurant: 1, items: [{ id: 15, count: 1 }] };
-  assert.equal((await post(cheap)).statusCode, 200);
-  assert.equal((await post(cheap)).statusCode, 409);
+  assert.equal((await post({ ...draft, date: me.dates[6] })).statusCode, 200);
+  assert.equal((await post({ ...draft, date: "2027-01-04" })).statusCode, 409);
 });
 test("Kazan cutoff closes both creation and cancellation", async (t) => {
   const { post, cancel, time } = fixture(t);
   const id = (await post()).json().orders[0].id;
-  time("2026-12-28T07:30:00Z");
+  time("2026-12-28T05:00:00Z");
   assert.equal((await cancel("a", id)).statusCode, 409);
-  assert.equal(
-    (await post({ ...draft, restaurant: 1, items: [{ id: 15, count: 1 }] }))
-      .statusCode,
-    409,
-  );
+  assert.equal((await call("c", "/api/orders", draft)).statusCode, 409);
   assert.equal((await post({ ...draft, date: "2026-12-29" })).statusCode, 200);
 });
 test("Admin scope, restaurant transitions, kitchen privacy and aggregate reporting", async () => {
@@ -222,6 +223,24 @@ test("Delivery is frozen, complete and settled once, restricted to its site", as
   await step("o", "dispatch");
   await step("o", "deliver");
   assert.equal((await step("c", "receive")).statusCode, 404);
+  const reason = { reason: "wrong" };
+  assert.equal((await step("c", "claim", reason)).statusCode, 404);
+  assert.equal((await step("a", "claim", reason)).statusCode, 200);
+  assert.equal((await step("a", "claim", reason)).statusCode, 409);
+  assert.equal(
+    (await step("d", "resolve", { state: "accepted" })).statusCode,
+    403,
+  );
+  assert.equal(
+    (await step("s", "resolve", { state: "accepted" })).statusCode,
+    200,
+  );
+  assert.equal(
+    (await step("s", "resolve", { state: "declined" })).statusCode,
+    409,
+  );
+  assert.equal((await call("a")).json().claims[0].state, "accepted");
+  assert.equal((await call("c")).json().claims.length, 0);
   assert.equal((await step("a", "receive")).statusCode, 200);
   assert.equal((await step("s", "verify")).statusCode, 409);
   assert.equal((await step("o", "submit")).statusCode, 200);
@@ -270,6 +289,7 @@ test("Invitation scope and minimum for one delivery", async () => {
     200,
   );
   assert.equal((await call("c")).json().orders.length, 0);
+  assert.equal((await call("c")).json().notices.length, 1);
 });
 test("Session cookie, logout, login limits and cross-origin checks", async () => {
   assert.equal(
@@ -391,4 +411,72 @@ test("Staff import is atomic, only creates staff and rejects duplicates", async 
     await rows(db, "SELECT role,allowance FROM members WHERE login='batch01'"),
     [{ role: "staff", allowance: 250 }],
   );
+});
+
+test("Company roster, calendar exceptions, rollback and personnel numbers", async () => {
+  const people = async () => (await call("d")).json().people;
+  const [a, b] = await people();
+  const update = (ids, changes = {}) =>
+    call(
+      "d",
+      "/api/roster",
+      {
+        ids,
+        group: "Цех 2",
+        mode: "work",
+        amount: 620,
+        holidays: ["2026-12-29"],
+        workdays: ["2027-01-02"],
+        ...changes,
+      },
+      "PUT",
+    );
+  assert.equal((await update([a.id, 9999])).statusCode, 403);
+  assert.equal((await people())[0].allowance, a.allowance);
+  assert.equal(
+    (await update([a.id], { workdays: ["2026-12-29"] })).statusCode,
+    400,
+  );
+  assert.equal((await update([a.id, b.id])).statusCode, 200);
+  const { budget } = await import("../employee/benefits.js");
+  for (const p of (await people()).filter((person) =>
+    [a.id, b.id].includes(person.id),
+  )) {
+    assert.equal(budget(p, "2026-12-29", []).cap, 0);
+    assert.equal(budget(p, "2027-01-02", []).cap, 620);
+  }
+  const number = (id) =>
+    call("d", "/api/personnel", { id, personnel: "M-123" }, "PUT");
+  assert.equal((await number(a.id)).statusCode, 200);
+  assert.equal((await number(b.id)).statusCode, 409);
+});
+test("Site assignment selects a different supplier without renumbering dishes", async () => {
+  await rows(
+    db,
+    "INSERT INTO plant_operators SELECT company,office,1 FROM members WHERE login='other'",
+  );
+  const me = (await call("b")).json();
+  assert.equal(me.operator, 1);
+  assert.equal(me.catalog[0].id, 12);
+  assert.equal((await call("b", "/api/orders", draft)).statusCode, 400);
+  assert.equal(
+    (
+      await call("b", "/api/orders", {
+        ...draft,
+        restaurant: 1,
+        items: [{ id: 12, count: 1 }],
+      })
+    ).statusCode,
+    200,
+  );
+});
+test("Kazan clock refreshes at midnight and at 08:00 without shifting a future cart", async () => {
+  const { orderingWindow } = await import("../employee/schedule.js");
+  const before = orderingWindow(new Date("2026-12-31T20:59:59Z"));
+  const after = orderingWindow(new Date("2026-12-31T21:00:00Z"));
+  assert.equal(before.refreshIn, 1000);
+  assert.equal(after.refreshIn, 8 * 3600000);
+  assert.equal(after.dates[0], "2027-01-01");
+  assert.deepEqual(before.dates, after.dates);
+  assert.equal(after.closedToday, false);
 });

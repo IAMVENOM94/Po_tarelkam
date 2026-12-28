@@ -14,14 +14,25 @@ export function checkPolicy(p) {
       new Date(d).toISOString().slice(0, 10) === d);
   if (
     !Object.hasOwn(plans, p.mode) ||
-    ![p.from, p.until, p.end, ...p.shifts].every(valid) ||
+    ![
+      p.from,
+      p.until,
+      p.end,
+      ...p.shifts,
+      ...(p.holidays || []),
+      ...(p.workdays || []),
+    ].every(valid) ||
+    (p.holidays || []).some((d) => p.workdays?.includes(d)) ||
     !!p.from !== !!p.until ||
     p.from > p.until ||
     p.shifts.length > 365
   )
-    throw Object.assign(Error("Проверьте даты отпуска, смен и увольнения"), {
-      statusCode: 400,
-    });
+    throw Object.assign(
+      Error("Проверьте даты календаря, отпуска, смен и увольнения"),
+      {
+        statusCode: 400,
+      },
+    );
 }
 export function budget(person, date, orders) {
   const { mode = "daily", from, until, end, shifts = [] } = person.policy || {};
@@ -36,7 +47,9 @@ export function budget(person, date, orders) {
     (from && date >= from && date <= until) ||
     (end && date >= end) ||
     mode === "none" ||
-    (mode === "work" && weekday >= 5) ||
+    (mode === "work" &&
+      (person.policy.holidays?.includes(date) ||
+        (weekday >= 5 && !person.policy.workdays?.includes(date)))) ||
     (mode === "shift" && !shifts.includes(date));
   const cap = paused ? 0 : person.allowance;
   const spent = orders
@@ -58,3 +71,15 @@ export function balance(funded, orders) {
     paid = sum(true);
   return { funded, reserved, paid, free: funded - paid - reserved };
 }
+
+export const reasons = {
+  missing: "Не получил обед",
+  quality: "Качество блюда",
+  wrong: "Ошибка комплектации",
+  other: "Другая причина",
+};
+export const decisions = {
+  pending: "На рассмотрении",
+  accepted: "Претензия принята, возврат не проведён",
+  declined: "Отклонено",
+};

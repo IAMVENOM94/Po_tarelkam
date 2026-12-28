@@ -1,4 +1,4 @@
-import { plans } from "./benefits.js";
+import { plans, reasons, decisions } from "./benefits.js";
 import { batchKey, settlement, portions } from "./flow.js";
 import { download, printSheet } from "./reports.js";
 export const statuses = {
@@ -230,7 +230,8 @@ export function dashboard(initial, api, logout) {
       panel.append(menu);
       main.append(panel);
     }
-    if (people) main.append(accountPanel(data, run));
+    if (people) main.append(accountPanel(data, run), groupPanel(people, run));
+    if (role === "service") claimsPanel(main, data.claims, run);
     batches(main, data, visible, run, filter);
     if (role === "kitchen") {
       if (!visible.length)
@@ -265,7 +266,27 @@ export function dashboard(initial, api, logout) {
           ),
         );
         line.append(
-          node("b", person.name),
+          node(
+            "b",
+            person.name +
+              (person.personnel ? " · №" + person.personnel : "") +
+              (person.policy?.group ? " · " + person.policy.group : ""),
+          ),
+          button(
+            "Табельный номер",
+            () => {
+              const value = prompt(
+                "Табельный номер для " + person.name,
+                person.personnel || "",
+              );
+              if (value !== null)
+                run("personnel", "PUT", {
+                  id: person.id,
+                  personnel: value.trim(),
+                });
+            },
+            "paperBtn",
+          ),
           controls,
           policyEditor(person, run),
         );
@@ -629,6 +650,16 @@ function policyEditor(person, run) {
       "Дотация · " + plans[policy.mode || "daily"] + " · Отсутствия",
     ),
   );
+  if (policy.mode === "work")
+    box.append(
+      node(
+        "p",
+        "Нерабочие даты — " +
+          (policy.holidays?.join(", ") || "нет") +
+          ". Рабочие выходные — " +
+          (policy.workdays?.join(", ") || "нет"),
+      ),
+    );
   const form = node("form");
   const field = (label, key, type) => {
     const control = node(type === "select" ? "select" : "input");
@@ -679,4 +710,131 @@ function policyEditor(person, run) {
     ),
   );
   return box;
+}
+
+function groupPanel(people, run) {
+  const box = node("details", null, "policy batch");
+  box.append(node("summary", "Группы дотаций и рабочий календарь"));
+  const form = node("form"),
+    list = node("div", null, "staffList");
+  const selected = people.map((person) => {
+    const label = node("label"),
+      check = node("input");
+    check.type = "checkbox";
+    check.value = person.id;
+    label.append(
+      check,
+      person.name +
+        (person.personnel ? " · " + person.personnel : "") +
+        (person.policy?.group ? " · " + person.policy.group : ""),
+    );
+    list.append(label);
+    return check;
+  });
+  box.append(
+    node(
+      "p",
+      "Выберите сотрудников. Новые условия заменят их лимит, период и календарь. Отпуска и даты увольнения сохранятся.",
+    ),
+    button(
+      "Выбрать всех",
+      () => selected.forEach((x) => (x.checked = true)),
+      "paperBtn",
+    ),
+    button(
+      "Снять выбор",
+      () => selected.forEach((x) => (x.checked = false)),
+      "paperBtn",
+    ),
+    list,
+  );
+  function field(text, control = node("input")) {
+    const label = node("label", text);
+    label.append(control);
+    form.append(label);
+    return control;
+  }
+  const group = field("Название группы");
+  group.required = true;
+  group.maxLength = 40;
+  const mode = field("Период", node("select"));
+  for (const [id, title] of Object.entries(plans))
+    if (id !== "shift") mode.add(new Option(title, id));
+  const amount = field("Лимит, ₽");
+  amount.type = "number";
+  amount.min = 0;
+  amount.max = 100000;
+  amount.required = true;
+  const holidays = field("Нерабочие даты"),
+    workdays = field("Рабочие выходные");
+  for (const x of [holidays, workdays]) x.placeholder = "ГГГГ-ММ-ДД, …";
+  mode.onchange = () => {
+    for (const x of [holidays, workdays])
+      x.parentElement.hidden = mode.value !== "work";
+  };
+  mode.onchange();
+  const dates = (x) =>
+    mode.value === "work"
+      ? x.value
+          .split(",")
+          .map((d) => d.trim())
+          .filter(Boolean)
+      : [];
+  form.append(node("button", "Применить к выбранным", "deskAction"));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const ids = selected.filter((x) => x.checked).map((x) => Number(x.value));
+    if (!ids.length || !group.value.trim())
+      return alert("Выберите сотрудников и укажите группу");
+    if (confirm("Изменить условия для " + ids.length + " сотрудников?"))
+      run("roster", "PUT", {
+        ids,
+        group: group.value.trim(),
+        amount: amount.valueAsNumber,
+        mode: mode.value,
+        holidays: dates(holidays),
+        workdays: dates(workdays),
+      });
+  };
+  box.append(form);
+  return box;
+}
+function claimsPanel(main, claims, run) {
+  if (!claims?.length) return;
+  main.append(node("h2", "Обращения по заказам"));
+  for (const c of claims) {
+    const card = node("article", null, "batch");
+    card.append(
+      node("strong", "№" + c.lunch + " · " + reasons[c.reason]),
+      node("p", date(c.date) + " · " + c.company + " · " + c.office),
+      node(
+        "p",
+        "Компания " +
+          rub(c.corporate) +
+          " · Сотрудник " +
+          rub(c.total - c.corporate),
+      ),
+      node("p", decisions[c.state]),
+    );
+    if (c.state === "pending")
+      for (const [state, title] of [
+        ["accepted", "Принять претензию"],
+        ["declined", "Отклонить"],
+      ])
+        card.append(
+          button(
+            title,
+            () => {
+              if (
+                confirm(
+                  title + " по заказу №" + c.lunch + "? Деньги не переводятся.",
+                )
+              )
+                run("orders/" + c.lunch + "/resolve", "POST", { state });
+            },
+            "paperBtn",
+          ),
+        );
+    main.append(card);
+  }
 }

@@ -18,15 +18,8 @@ export const catalog = menu.map(
     restaurant: id < 12 ? 0 : id < 18 ? 1 : 2,
   }),
 );
-export function schedule(now) {
-  const local = new Date(now.getTime() + 3 * 3600000);
-  // The same-day cutoff is 10:30 in Kazan.
-  if (local.getUTCHours() * 60 + local.getUTCMinutes() >= 630)
-    local.setUTCDate(local.getUTCDate() + 1);
-  return [0, 1, 2].map((n) =>
-    new Date(local.getTime() + n * 86400000).toISOString().slice(0, 10),
-  );
-}
+import { schedule, orderingWindow } from "../../employee/schedule.js";
+export { schedule };
 import { event, one, reject, rows } from "./database.js";
 async function account(db, company) {
   const { funded } = await one(
@@ -79,18 +72,31 @@ export async function policy(db, user, id, body, clock) {
   await db.transaction(async (tx) => {
     const saved = await one(
       tx,
-      "UPDATE members SET policy=$1 WHERE id=$2 AND company=$3 AND role='staff' RETURNING allowance",
+      "UPDATE members SET policy=policy || $1::jsonb WHERE id=$2 AND company=$3 AND role='staff' RETURNING allowance,policy",
       JSON.stringify(body),
       id,
       user.company,
     );
     if (!saved) reject("Сотрудник не найден", 404);
-    await ensureCoverage(tx, id, { ...saved, policy: body }, clock);
+    await ensureCoverage(tx, id, saved, clock);
     await event(tx, user, "policy", id);
   });
 }
+async function plant(db, user) {
+  return (
+    (
+      await one(
+        db,
+        "SELECT restaurant FROM plant_operators WHERE company=$1 AND office=$2",
+        user.company,
+        user.office,
+      )
+    )?.restaurant ?? 0
+  );
+}
 export async function view(db, user, clock) {
-  const { id, role, name, company, office, restaurant, allowance } = user;
+  const { id, role, name, company, office, allowance } = user;
+  const restaurant = role === "staff" ? await plant(db, user) : user.restaurant;
   const base = {
     member: id,
     role,
@@ -112,7 +118,8 @@ export async function view(db, user, clock) {
       ).map((x) => [x.date + ":" + x.restaurant, x.amount]),
     );
   }
-  const dates = schedule(clock());
+  const window = orderingWindow(clock());
+  const { dates } = window;
   const soldOut = {};
   if (role === "staff" || role === "owner") {
     for (const item of await rows(
@@ -126,11 +133,12 @@ export async function view(db, user, clock) {
   if (role === "staff") {
     base.invitations = await rows(
       db,
-      `SELECT l.id,l.date::text,l.restaurant,l.recipient FROM lunches l JOIN lunch_invites i ON l.id=i.origin WHERE i.colleague=$1 AND l.company=$2 AND l.office=$3 AND l.status='new' AND l.date>=$4`,
+      `SELECT l.id,l.date::text,l.restaurant,l.recipient FROM lunches l JOIN lunch_invites i ON l.id=i.origin WHERE i.colleague=$1 AND l.company=$2 AND l.office=$3 AND l.status='new' AND l.date>=$4 AND l.restaurant=$5`,
       user.id,
       company,
       office,
       dates[0],
+      restaurant,
     );
     const previous = await rows(
       db,
@@ -149,11 +157,24 @@ export async function view(db, user, clock) {
     ).map((o) => o.date + ":" + o.restaurant);
     return {
       ...base,
+      claims: await rows(
+        db,
+        "SELECT lunch,reason,state FROM claims JOIN lunches ON lunch=lunches.id WHERE employee=$1 AND company=$2",
+        id,
+        company,
+      ),
+      notices: await rows(
+        db,
+        "SELECT id,date::text,total-corporate AS personal FROM lunches WHERE employee=$1 AND company=$2 AND status='cancelled' ORDER BY id DESC LIMIT 10",
+        id,
+        company,
+      ),
       budgets,
       closed,
       limit: allowance,
-      catalog,
-      dates,
+      catalog: catalog.filter((x) => x.restaurant === restaurant),
+      operator: restaurant,
+      ...window,
       soldOut,
       orders: await rows(
         db,
@@ -169,7 +190,7 @@ export async function view(db, user, clock) {
       balance: await account(db, company),
       people: await rows(
         db,
-        "SELECT id,name,allowance,policy FROM members WHERE company=$1 AND role='staff' AND enabled ORDER BY name",
+        "SELECT id,name,allowance,policy,personnel FROM members WHERE company=$1 AND role='staff' AND enabled ORDER BY name,id",
         company,
       ),
       orders: await rows(
@@ -202,6 +223,10 @@ export async function view(db, user, clock) {
   if (role === "service")
     return {
       ...base,
+      claims: await rows(
+        db,
+        "SELECT lunch,reason,state,date::text,company,office,total,corporate FROM claims JOIN lunches ON lunch=lunches.id ORDER BY claims.created DESC",
+      ),
       registers: await rows(
         db,
         `SELECT id,date::text,restaurant,company,office,total,corporate,flow->'docs' AS stage FROM lunches WHERE status='delivered' AND flow ? 'docs' ORDER BY id`,
@@ -249,6 +274,8 @@ export async function create(
     );
     if (!person) reject("Нет доступа", 403);
     if (!schedule(clock()).includes(date)) reject("Приём на эту дату закрыт");
+    if (restaurant !== (await plant(tx, user)))
+      reject("Для площадки назначен другой оператор", 400);
     if (new Set(items.map((x) => x.id)).size !== items.length)
       reject("Повтор блюда", 400);
     await rows(tx, "LOCK TABLE unavailable IN SHARE MODE");
@@ -491,5 +518,94 @@ export async function minimum(db, user, body, clock) {
       body.amount,
     );
     await event(tx, user, "minimum:" + body.date, body.amount);
+  });
+}
+
+export async function roster(db, user, body, clock) {
+  await db
+    .transaction(async (tx) => {
+      if (body.personnel !== undefined) {
+        const changed = await one(
+          tx,
+          "UPDATE members SET personnel=$1 WHERE company=$2 AND role='staff' AND enabled AND id=$3 RETURNING id",
+          body.personnel || null,
+          user.company,
+          body.id,
+        );
+        if (!changed) reject("Нет доступа", 403);
+        await event(tx, user, "personnel", body.id);
+        return;
+      }
+      for (const id of [...body.ids].sort((a, b) => a - b)) {
+        const person = await one(
+          tx,
+          "SELECT policy FROM members WHERE company=$1 AND role='staff' AND enabled AND id=$2 FOR UPDATE",
+          user.company,
+          id,
+        );
+        if (!person) reject("Нет доступа", 403);
+        const next = {
+          shifts: [],
+          ...person.policy,
+          mode: body.mode,
+          group: body.group.trim(),
+          holidays: body.holidays,
+          workdays: body.workdays,
+        };
+        checkPolicy(next);
+        await ensureCoverage(
+          tx,
+          id,
+          { policy: next, allowance: body.amount },
+          clock,
+        );
+        await rows(
+          tx,
+          "UPDATE members SET policy=$1, allowance=$2 WHERE id=$3",
+          JSON.stringify(next),
+          body.amount,
+          id,
+        );
+        await event(tx, user, "roster", id);
+      }
+    })
+    .catch((e) => {
+      if (e.code === "23505") reject("Табельный номер уже занят");
+      throw e;
+    });
+}
+export async function claim(db, user, id, body) {
+  await db.transaction(async (tx) => {
+    if (user.role === "staff") {
+      const lunch = await one(
+        tx,
+        "SELECT id FROM lunches WHERE id=$1 AND employee=$2 AND company=$3 AND status='delivered' FOR UPDATE",
+        id,
+        user.id,
+        user.company,
+      );
+      if (!lunch) reject("Доставленный заказ не найден", 404);
+      if (
+        !(await one(
+          tx,
+          "INSERT INTO claims(lunch,reason) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING lunch",
+          id,
+          body.reason,
+        ))
+      )
+        reject("Обращение уже зарегистрировано");
+      await event(tx, user, "claim", id);
+    } else if (user.role === "service") {
+      if (
+        !(await one(
+          tx,
+          "UPDATE claims SET state=$1,resolved=now() WHERE lunch=$2 AND state='pending' RETURNING lunch",
+          body.state,
+          id,
+        ))
+      )
+        reject("Нет открытого обращения");
+      await event(tx, user, "claim:" + body.state, id);
+    } else reject("Нет доступа", 403);
   });
 }

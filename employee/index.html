@@ -162,7 +162,7 @@
               <circle cx="12" cy="12" r="10" />
               <path d="M12 6v6h4" />
             </svg>
-            Заказы до 10:30
+            <span id="cutoff">Заказ до 08:00</span>
           </p>
           <h1>Что на обед?</h1>
           <div class="days">
@@ -197,23 +197,7 @@
         <div class="layout">
           <section>
             <div class="row">
-              <button class="rest" data-action="venue">
-                <span id="venue"></span>
-                <svg
-                  class="lucide lucide-chevron-down"
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="24"
-                  height="24"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </button>
+              <h2 class="rest" id="venue"></h2>
               <div class="flex tools">
                 <button aria-label="Поиск" data-action="search">
                   <svg

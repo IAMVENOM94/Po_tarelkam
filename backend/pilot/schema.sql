@@ -49,3 +49,16 @@ ALTER TABLE lunches ADD COLUMN IF NOT EXISTS party integer;
 CREATE TABLE IF NOT EXISTS thresholds (
  restaurant integer, date date, amount integer NOT NULL CHECK(amount>=0), PRIMARY KEY(restaurant,date)
 );
+
+CREATE TABLE IF NOT EXISTS plant_operators (
+ company text NOT NULL, office text NOT NULL,
+ restaurant integer NOT NULL CHECK(restaurant BETWEEN 0 AND 2),
+ PRIMARY KEY(company,office)
+);
+ALTER TABLE members ADD COLUMN IF NOT EXISTS personnel text;
+CREATE UNIQUE INDEX IF NOT EXISTS unique_personnel ON members(company,personnel) WHERE personnel IS NOT NULL;
+CREATE TABLE IF NOT EXISTS claims (
+ lunch integer PRIMARY KEY REFERENCES lunches(id) ON DELETE CASCADE,
+ reason text NOT NULL, state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','accepted','declined')),
+ created timestamptz NOT NULL DEFAULT now(), resolved timestamptz
+);

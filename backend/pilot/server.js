@@ -3,6 +3,8 @@ import serve from "@fastify/static";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import {
+  roster,
+  claim,
   catalog,
   restaurants,
   create,
@@ -117,6 +119,66 @@ export async function build({ db, clock = () => new Date() }) {
         return current(req);
       });
       const day = { type: "string", maxLength: 10 };
+      const calendar = {
+        type: "array",
+        items: body.properties.date,
+        uniqueItems: true,
+        maxItems: 80,
+      };
+      for (const [path, fields] of Object.entries({
+        personnel: {
+          id: integer(1, 999999999),
+          personnel: {
+            type: "string",
+            pattern: "^[a-zA-Zа-яА-ЯёЁ0-9_-]{0,32}$",
+          },
+        },
+        roster: {
+          ids: {
+            type: "array",
+            minItems: 1,
+            maxItems: 200,
+            uniqueItems: true,
+            items: integer(1, 999999999),
+          },
+          mode: { enum: ["daily", "work", "week", "month", "none"] },
+          amount: integer(0, 100000),
+          group: {
+            type: "string",
+            minLength: 1,
+            maxLength: 40,
+            pattern: "[^ ]",
+          },
+          holidays: calendar,
+          workdays: calendar,
+        },
+      })) {
+        api.put(
+          "/" + path,
+          { onRequest: allow("admin"), schema: { body: object(fields) } },
+          async (req) => {
+            await roster(db, req.user, req.body, clock);
+            return current(req);
+          },
+        );
+      }
+      for (const [path, role, fields] of [
+        [
+          "claim",
+          "staff",
+          { reason: { enum: ["missing", "quality", "wrong", "other"] } },
+        ],
+        ["resolve", "service", { state: { enum: ["accepted", "declined"] } }],
+      ]) {
+        api.post(
+          "/orders/:id/" + path,
+          { onRequest: allow(role), schema: { body: object(fields) } },
+          async (req) => {
+            await claim(db, req.user, id(req), req.body);
+            return current(req);
+          },
+        );
+      }
       api.put(
         "/members/:id/policy",
         {
