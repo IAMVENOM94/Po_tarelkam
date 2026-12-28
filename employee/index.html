@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>По тарелкам · Меню</title>
+  <link rel="stylesheet" href="style.css" />
+  <body>
+    <form class="login" id="login">
+      <img alt="" src="brand-mark.png" />
+      <h1>По тарелкам</h1>
+      <p>Вход в личный кабинет</p>
+      <label
+        >Логин<input
+          id="username"
+          autocomplete="username"
+          required
+          maxlength="80" /></label
+      ><label
+        >Пароль<input
+          autocomplete="current-password"
+          type="password"
+          id="code"
+          required
+          maxlength="128" /></label
+      ><button class="primary">Войти</button>
+      <p id="error" role="alert"></p>
+    </form>
+    <div id="desk" hidden></div>
+    <div id="screen" hidden>
+      <header>
+        <div class="logo flex"><img src="brand-mark.png" />По тарелкам</div>
+        <nav>
+          <button data-filter="Все">Меню</button
+          ><button data-note="Мои заказы">Мои заказы</button
+          ><button data-filter="Избранное">Избранное</button
+          ><button data-note="Оплата">Оплата</button>
+        </nav>
+        <div class="flex">
+          <button class="place" data-note="Адрес доставки">
+            <svg
+              class="lucide lucide-map-pin"
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"
+              />
+              <circle cx="12" cy="10" r="3" /></svg
+            ><span class="office"></span>
+            <svg
+              class="lucide lucide-chevron-down"
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg></button
+          ><button class="avatar" data-note="profile" id="profile"></button
+          ><button class="mobile" data-action="menu" aria-label="Меню кабинета">
+            <svg
+              class="lucide lucide-menu"
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M4 5h16" />
+              <path d="M4 12h16" />
+              <path d="M4 19h16" />
+            </svg>
+          </button>
+        </div>
+      </header>
+      <main>
+        <button class="mobile address" data-note="Адрес доставки">
+          <svg
+            class="lucide lucide-map-pin"
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"
+            />
+            <circle cx="12" cy="10" r="3" />
+          </svg>
+          <span class="office"></span>
+          <svg
+            class="lucide lucide-chevron-down"
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+        <section class="hero">
+          <svg class="art" viewBox="0 0 1280 236" preserveAspectRatio="none">
+            <g fill="none" stroke="#ffffff" opacity=".09" stroke-width="2">
+              <circle cx="1050" cy="85" r="354" />
+              <circle cx="1050" cy="85" r="335" />
+              <circle cx="1050" cy="85" r="315" />
+            </g>
+            <path
+              d="M582 98 Q629 91 642 60 M605 124 L667 119 M600 147 L642 167 M1229 145 l32 -8 M1220 163 l27 18"
+              fill="none"
+              stroke="#ffbc74"
+              stroke-linecap="round"
+              stroke-width="6"
+            />
+            <path
+              d="M800 16 Q802 36 820 38 Q801 40 800 60 Q796 40 779 38 Q798 35 800 16"
+              fill="#ffcf8a"
+            />
+          </svg>
+          <div class="plate"><img id="fish" /></div>
+          <div class="plate small"><img id="salad" /></div>
+          <p>
+            <svg
+              class="lucide lucide-clock-3"
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 6v6h4" />
+            </svg>
+            <span id="cutoff">Заказ до 08:00</span>
+          </p>
+          <h1>Что на обед?</h1>
+          <div class="days">
+            <button class="on"></button><button></button><button></button
+            ><button aria-label="Календарь" data-action="date">
+              <svg
+                class="lucide lucide-calendar-days"
+                xmlns="http://www.w3.org/2000/svg"
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M8 2v3" />
+                <path d="M16 2v3" />
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M3 9h18" />
+                <path d="M8 13h.01" />
+                <path d="M12 13h.01" />
+                <path d="M16 13h.01" />
+                <path d="M8 17h.01" />
+                <path d="M12 17h.01" />
+                <path d="M16 17h.01" />
+              </svg>
+            </button>
+          </div>
+        </section>
+        <div id="readyPass"></div>
+        <div class="layout">
+          <section>
+            <div class="row">
+              <h2 class="rest" id="venue"></h2>
+              <div class="flex tools">
+                <button aria-label="Поиск" data-action="search">
+                  <svg
+                    class="lucide lucide-search"
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="24"
+                    height="24"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="m21 21-4.34-4.34" />
+                    <circle cx="11" cy="11" r="8" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <input id="searchBox" hidden placeholder="Поиск блюд" />
+            <div id="invites"></div>
+            <div class="tabs" id="cats"></div>
+            <div class="grid" id="grid"></div>
+          </section>
+          <aside id="basket"></aside>
+        </div>
+      </main>
+      <button id="cartBtn" class="primary" data-action="cart"></button>
+      <div id="shade" class="shade" data-action="cart"></div>
+    </div>
+    <dialog id="modal"></dialog>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

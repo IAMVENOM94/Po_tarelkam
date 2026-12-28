@@ -1,1 +1,25 @@
-{"name":"po-tarelkam","private":true,"type":"module","scripts":{"start":"node backend/start.js","test":"node --test"},"engines":{"node":">=24"},"dependencies":{"@fastify/static":"^8.3.0","fastify":"^5.12.10"},"devDependencies":{"jsdom":"^26.1.0"}}
+{
+  "name": "po-tarelkam",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node backend/pilot/start.js",
+    "test": "node --test",
+    "demo": "node backend/start.js",
+    "seed": "node backend/pilot/seed.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/rate-limit": "^10.3.0",
+    "@fastify/static": "^8.3.0",
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0"
+  }
+}
