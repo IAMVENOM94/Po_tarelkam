@@ -10,6 +10,11 @@ import {
   advance,
   steps,
   view,
+  invite,
+  minimum,
+  policy,
+  credit,
+  availability,
   setLimit,
 } from "./orders.js";
 
@@ -30,6 +35,8 @@ const body = object({
     items: object({ id: integer(0, catalog.length - 1), count: integer(1, 9) }),
   },
 });
+body.properties.join = integer(1, 999999999);
+body.properties.simulated = integer(0, 100000);
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import { registerAuth } from "./auth.js";
@@ -109,12 +116,96 @@ export async function build({ db, clock = () => new Date() }) {
         await cancel(db, req.user, id(req), clock);
         return current(req);
       });
-      for (const [action, [role]] of Object.entries(steps)) {
+      const day = { type: "string", maxLength: 10 };
+      api.put(
+        "/members/:id/policy",
+        {
+          onRequest: allow("admin"),
+          schema: {
+            body: object({
+              mode: { type: "string" },
+              from: day,
+              until: day,
+              end: day,
+              shifts: { type: "array", items: day, maxItems: 365 },
+            }),
+          },
+        },
+        async (req) => {
+          await policy(db, req.user, id(req), req.body, clock);
+          return current(req);
+        },
+      );
+      api.post(
+        "/credits",
+        {
+          onRequest: allow("admin"),
+          schema: {
+            body: object({
+              amount: integer(1, 1000000),
+              ref: { type: "string", pattern: "^[a-zA-Z0-9-]{16,64}$" },
+            }),
+          },
+        },
+        async (req) => {
+          await credit(db, req.user, req.body);
+          return current(req);
+        },
+      );
+      api.put(
+        "/minimum",
+        {
+          onRequest: allow("owner"),
+          schema: {
+            body: object({
+              date: body.properties.date,
+              amount: integer(0, 100000),
+            }),
+          },
+        },
+        async (req) => {
+          await minimum(db, req.user, req.body, clock);
+          return current(req);
+        },
+      );
+      api.post(
+        "/orders/:id/invite",
+        {
+          onRequest: allow("staff"),
+          schema: {
+            body: object({
+              login: { type: "string", minLength: 1, maxLength: 80 },
+            }),
+          },
+        },
+        async (req) => {
+          await invite(db, req.user, id(req), req.body.login, clock);
+          return current(req);
+        },
+      );
+      api.put(
+        "/availability",
+        {
+          onRequest: allow("owner"),
+          schema: {
+            body: object({
+              id: integer(0, catalog.length - 1),
+              date: body.properties.date,
+              hidden: { type: "boolean" },
+            }),
+          },
+        },
+        async (req) => {
+          await availability(db, req.user, req.body, clock);
+          return current(req);
+        },
+      );
+      for (const [action, role] of Object.entries(steps)) {
         api.post(
           "/orders/:id/" + action,
           { onRequest: allow(role) },
           async (req) => {
-            await advance(db, req.user, id(req), action);
+            await advance(db, req.user, id(req), action, req.body);
             return current(req);
           },
         );

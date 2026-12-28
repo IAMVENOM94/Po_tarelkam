@@ -1,3 +1,6 @@
+import { plans } from "./benefits.js";
+import { batchKey, settlement, portions } from "./flow.js";
+import { download, printSheet } from "./reports.js";
 export const statuses = {
   new: "Новый",
   cooking: "Готовится",
@@ -10,7 +13,10 @@ const roles = {
   kitchen: "Сборка заказов",
   service: "Сводка по столовым",
 };
-const rub = (value) => value.toLocaleString("ru-RU") + " ₽";
+const rub = (value) =>
+  value.toLocaleString("ru-RU", {
+    minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
+  }) + " ₽";
 const date = (value) =>
   new Date(value + "T12:00Z").toLocaleDateString("ru-RU", {
     day: "numeric",
@@ -31,6 +37,8 @@ function button(label, fn, cls = "") {
 export function dashboard(initial, api, logout) {
   const root = document.getElementById("desk");
   root.hidden = false;
+  let inventoryOpen = false,
+    menuDay = 0;
   let data = initial,
     filter = "";
   const notice = node("p", null, "deskNotice");
@@ -121,8 +129,117 @@ export function dashboard(initial, api, logout) {
           .reduce((s, x) => s + (x.count ?? 1), 0),
       );
     main.append(hero, tools, stats, notice);
+    if (role === "owner") {
+      const panel = node("details", null, "inventory");
+      panel.open = inventoryOpen;
+      panel.ontoggle = () => {
+        if (panel.isConnected) inventoryOpen = panel.open;
+      };
+      const selected = data.dates[menuDay];
+      const hidden = (d) => data.soldOut[selected + ":" + d.id];
+      panel.append(
+        node(
+          "summary",
+          "Меню и наличие · " +
+            data.dishes.filter((d) => !hidden(d)).length +
+            " из " +
+            data.dishes.length +
+            " в продаже",
+        ),
+      );
+      const days = node("div", null, "tabs");
+      data.dates.forEach((d, i) =>
+        days.append(
+          button(
+            date(d),
+            () => {
+              inventoryOpen = true;
+              menuDay = i;
+              draw();
+            },
+            i === menuDay ? "on" : "",
+          ),
+        ),
+      );
+      panel.append(
+        days,
+        node(
+          "p",
+          "Изменения касаются только выбранной даты. Уже оформленные заказы сохранятся.",
+        ),
+      );
+      const amount = node("input");
+      amount.type = "number";
+      amount.min = 0;
+      amount.max = 100000;
+      amount.value = data.minimums[selected + ":" + restaurant] ?? 0;
+      const label = node("label", "Минимум поставки, руб. ");
+      label.append(amount);
+      const fixed = data.orders.some(
+        (o) => o.date === selected && o.status !== "cancelled",
+      );
+      amount.disabled = fixed;
+      panel.append(
+        label,
+        fixed
+          ? node("p", "Минимум зафиксирован после первого заказа")
+          : button(
+              "Сохранить минимум",
+              () =>
+                run("minimum", "PUT", {
+                  date: selected,
+                  amount: Number(amount.value),
+                }),
+              "paperBtn",
+            ),
+      );
+      const menu = node("div", null, "inventoryList");
+      for (const dish of data.dishes) {
+        const row = node("div", null, "stockRow"),
+          img = node("img");
+        img.alt = "";
+        img.src =
+          dish.photo === null
+            ? "brand-mark.png"
+            : "dish-" + dish.photo + ".jpg";
+        const info = node("div");
+        info.append(
+          node("b", dish.name),
+          node(
+            "p",
+            dish.price +
+              " руб. · " +
+              (hidden(dish) ? "Нет в наличии" : "В продаже"),
+          ),
+        );
+        const control = button(
+          hidden(dish) ? "Вернуть" : "Снять",
+          () => {
+            inventoryOpen = true;
+            run("availability", "PUT", {
+              id: dish.id,
+              date: selected,
+              hidden: !hidden(dish),
+            });
+          },
+          hidden(dish) ? "deskAction" : "stopSale",
+        );
+        row.append(img, info, control);
+        menu.append(row);
+      }
+      panel.append(menu);
+      main.append(panel);
+    }
+    if (people) main.append(accountPanel(data, run));
+    batches(main, data, visible, run, filter);
+    if (role === "kitchen") {
+      if (!visible.length)
+        main.append(node("article", "Нет поставок на сборку", "ticket"));
+      root.replaceChildren(top, main);
+      return;
+    }
     if (people) {
-      main.append(node("h2", "Дневные лимиты"));
+      main.append(node("h2", "Сотрудники и правила"));
       for (const person of people) {
         const line = node("article", null, "ticket");
         const input = node("input");
@@ -147,7 +264,11 @@ export function dashboard(initial, api, logout) {
             "deskAction",
           ),
         );
-        line.append(node("b", person.name), controls);
+        line.append(
+          node("b", person.name),
+          controls,
+          policyEditor(person, run),
+        );
         main.append(line);
       }
     }
@@ -176,6 +297,14 @@ export function dashboard(initial, api, logout) {
             restaurants[o.restaurant],
         ),
       );
+      if (o.group)
+        info.append(
+          node(
+            "p",
+            "Вместе №" + o.group + (people ? "" : " · " + o.participant),
+            "groupLabel",
+          ),
+        );
       if (o.office) info.append(node("p", o.company + " · " + o.office));
       if (people)
         info.append(
@@ -193,26 +322,361 @@ export function dashboard(initial, api, logout) {
       right.append(node("span", statuses[o.status], "pillStatus"));
       if (o.total || o.amount)
         right.append(node("b", rub(o.total ?? o.amount)));
-      const step =
-        role === "owner"
-          ? { new: ["accept", "На кухню"], ready: ["deliver", "Доставлено"] }[
-              o.status
-            ]
-          : role === "kitchen" && o.status === "cooking"
-            ? ["pack", "Собрано"]
-            : null;
-      if (step)
-        right.append(
-          button(
-            step[1],
-            () => run("orders/" + o.id + "/" + step[0], "POST"),
-            "deskAction",
-          ),
-        );
+      if (o.flow?.sent && o.status === "ready")
+        right.firstChild.textContent = "В пути";
+      if (o.flow?.received) right.append(node("span", "Получен", "pillStatus"));
       box.append(info, right);
       main.append(box);
     }
     root.replaceChildren(top, main);
   }
   draw();
+}
+function batches(main, data, visible, run, filter) {
+  const { role, restaurants, people } = data;
+  const employee = (id) =>
+    people?.find((x) => x.id === id)?.name || "Сотрудник";
+  if (role === "admin") {
+    const report = () =>
+      download([
+        [
+          "Дата",
+          "Сотрудник",
+          "Ресторан",
+          "Площадка",
+          "Заказ",
+          "Статус",
+          "За счёт компании, руб.",
+        ],
+        ...visible.map((o) => [
+          o.date,
+          employee(o.employee),
+          restaurants[o.restaurant],
+          o.office,
+          o.id,
+          statuses[o.status],
+          o.total,
+        ]),
+        ["Итого", "", "", "", "", "", visible.reduce((s, o) => s + o.total, 0)],
+      ]);
+    main.append(button("Скачать расходы в Excel", report, "deskAction"));
+  }
+  const grouped = new Map();
+  for (const o of role === "service"
+    ? data.registers.filter((o) => !filter || o.date === filter)
+    : visible) {
+    const key = batchKey(o);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(o);
+  }
+  const title = {
+    admin: "Документы компании",
+    owner: "Поставки",
+    kitchen: "План кухни и комплектация",
+    service: "Проверка реестров",
+  };
+  const heading = node("h2", title[role]);
+  let count = 0;
+  for (const orders of grouped.values()) {
+    const o = orders[0],
+      flow = o.flow ?? {},
+      stage = flow.docs ?? o.stage ?? 0;
+    if (role === "admin" && stage < 2) continue;
+    if (!count++) main.append(heading);
+    const box = node("article", null, "batch");
+    const headingText = restaurants[o.restaurant] + " · " + date(o.date);
+    const address = o.company + " · " + o.office;
+    const label = headingText + " · " + address;
+    box.append(
+      node("h3", headingText),
+      node("p", address + " · Пакетов: " + orders.length),
+    );
+    const controls = node("div", null, "batchControls");
+    const action = (text, name) =>
+      controls.append(
+        button(
+          text,
+          () => run("orders/" + o.id + "/" + name, "POST"),
+          "deskAction",
+        ),
+      );
+    if (role === "kitchen") {
+      const summary = portions(orders).map((l) => l.name + " × " + l.count);
+      const plan = node("section", null, "plan");
+      plan.append(
+        node("b", "Приготовить на поставку"),
+        ...summary.map((x) => node("p", x)),
+      );
+      box.append(plan);
+      controls.append(
+        button(
+          "Печать свода",
+          () => printSheet("Свод кухни", [label, ...summary]),
+          "paperBtn",
+        ),
+      );
+      if (!flow.prepared) action("Порции готовы", "prepare");
+      box.append(controls);
+      for (const item of orders) {
+        const name = "№" + item.id + " · " + item.recipient;
+        const ticket = node("section", null, "pack");
+        ticket.append(node("b", name));
+        const checks = [];
+        const ready = item.status === "ready";
+        const pack = button(
+          ready ? "Собрано" : "Закрыть пакет",
+          () =>
+            run("orders/" + item.id + "/pack", "POST", {
+              counts: item.lines.map((l) => l.count),
+            }),
+          "deskAction",
+        );
+        pack.disabled = true;
+        for (const line of item.lines) {
+          const row = node("label"),
+            input = node("input");
+          input.type = "checkbox";
+          input.checked = ready;
+          input.disabled = ready || !item.flow?.prepared;
+          input.onchange = () => {
+            pack.disabled = !checks.every((x) => x.checked);
+          };
+          checks.push(input);
+          row.append(input, line.name + " × " + line.count);
+          ticket.append(row);
+        }
+        const tools = node("div", null, "batchControls");
+        tools.append(
+          pack,
+          button(
+            "Этикетка с QR",
+            () =>
+              printSheet(
+                name,
+                [label, ...item.lines.map((l) => l.name + " × " + l.count)],
+                item,
+              ),
+            "paperBtn",
+          ),
+        );
+        ticket.append(tools);
+        box.append(ticket);
+      }
+    } else {
+      if (role === "owner") {
+        const missing =
+          (data.minimums[o.date + ":" + o.restaurant] || 0) -
+          orders.reduce((sum, x) => sum + x.total, 0);
+        if (orders.every((x) => x.status === "new") && missing > 0)
+          controls.append(
+            node("span", "До минимума ещё " + missing + " руб."),
+            button(
+              "Отменить поставку",
+              () => {
+                if (
+                  confirm("Отменить все заказы этой поставки и вернуть лимиты?")
+                )
+                  run("orders/" + o.id + "/release", "POST");
+              },
+              "paperBtn",
+            ),
+          );
+        else if (orders.every((x) => x.status === "new"))
+          controls.append(
+            button(
+              "Закрыть приём и передать на кухню",
+              () => {
+                if (
+                  confirm(
+                    "Зафиксировать состав поставки? Новые заказы и отмены станут недоступны.",
+                  )
+                )
+                  run("orders/" + o.id + "/accept", "POST");
+              },
+              "deskAction",
+            ),
+          );
+        else if (orders.every((x) => x.status === "ready")) {
+          if (flow.sent) action("Подтвердить доставку", "deliver");
+          else action("Отправить поставку", "dispatch");
+        } else if (orders.every((x) => x.status === "delivered")) {
+          if (!stage) action("Передать реестр", "submit");
+        } else
+          box.append(
+            node(
+              "p",
+              "Собрано пакетов: " +
+                orders.filter((x) => x.status === "ready").length +
+                " из " +
+                orders.length,
+            ),
+          );
+      }
+      if (stage) {
+        const f = settlement(orders);
+        box.append(
+          node(
+            "p",
+            [
+              "",
+              "На проверке у оператора",
+              "Документы у компании",
+              "Компания приняла документы",
+            ][stage],
+            "groupLabel",
+          ),
+        );
+        const companyRows = orders.map(
+          (x) =>
+            "№" + x.id + " · " + employee(x.employee) + " · " + rub(x.total),
+        );
+        if (role === "admin") {
+          const amount = "За счёт компании: " + rub(f.corporate);
+          box.append(node("b", amount));
+          for (const type of ["Счёт", "Акт", "Реестр"])
+            controls.append(
+              button(
+                type,
+                () =>
+                  printSheet(type + " · образец", [
+                    label,
+                    type === "Акт"
+                      ? "Услуга доставки обедов выполнена."
+                      : "Корпоративное питание",
+                    ...(type === "Реестр" ? companyRows : []),
+                    amount,
+                    "Демонстрационный документ без юридической силы.",
+                  ]),
+                "paperBtn",
+              ),
+            );
+          if (stage === 2) action("Принять комплект", "approve");
+        } else {
+          const lines = [
+            "Стоимость: " + rub(f.gross),
+            "Компания: " + rub(f.corporate),
+            "Личная часть: " + rub(f.personal),
+            "Комиссия 3%: " + rub(f.feeKop / 100),
+            "Ресторану: " + rub(f.payoutKop / 100),
+          ];
+          box.append(node("p", lines.join(" · ")));
+          controls.append(
+            button(
+              "Отчёт о расчётах",
+              () =>
+                printSheet("Расчёт · образец", [
+                  label,
+                  ...orders.map((x) => "№" + x.id + " · " + rub(x.total)),
+                  ...lines,
+                ]),
+              "paperBtn",
+            ),
+          );
+          if (role === "service" && stage === 1)
+            action("Проверено · выставить документы", "verify");
+          if (role === "service")
+            box.append(node("p", "Выплата отключена до согласования условий."));
+        }
+      }
+      box.append(controls);
+    }
+    main.append(box);
+  }
+}
+function accountPanel(data, run) {
+  const panel = node("section", null, "accountBox");
+  panel.append(node("h2", "Счёт компании · демо"));
+  const row = node("div", null, "funds");
+  for (const [key, label] of [
+    ["funded", "Зачислено"],
+    ["reserved", "В резерве"],
+    ["paid", "Доставлено"],
+    ["free", "Доступно"],
+  ]) {
+    const box = node("div");
+    box.append(node("p", label), node("strong", rub(data.balance[key])));
+    row.append(box);
+  }
+  const input = node("input");
+  input.type = "number";
+  input.placeholder = "Сумма в рублях";
+  input.required = true;
+  input.min = 1;
+  input.max = 1000000;
+  input.setAttribute("aria-label", "Тестовое пополнение");
+  const ref = crypto.randomUUID();
+  const controls = node("div", null, "batchControls");
+  controls.append(
+    input,
+    button(
+      "Тестовое пополнение",
+      () => {
+        if (input.reportValidity())
+          run("credits", "POST", { ref, amount: input.valueAsNumber });
+      },
+      "deskAction",
+    ),
+  );
+  panel.append(row, controls);
+  return panel;
+}
+function policyEditor(person, run) {
+  const policy = person.policy || {};
+  const box = node("details", null, "policy");
+  box.append(
+    node(
+      "summary",
+      "Дотация · " + plans[policy.mode || "daily"] + " · Отсутствия",
+    ),
+  );
+  const form = node("form");
+  const field = (label, key, type) => {
+    const control = node(type === "select" ? "select" : "input");
+    if (type !== "select") control.type = type;
+    else
+      for (const [value, title] of Object.entries(plans))
+        control.add(new Option(title, value));
+    control.value =
+      key === "mode"
+        ? policy.mode || "daily"
+        : key === "shifts"
+          ? (policy.shifts || []).join(", ")
+          : policy[key] || "";
+    const line = node("label", label);
+    line.append(control);
+    form.append(line);
+    return control;
+  };
+  const mode = field("Группа", "mode", "select"),
+    from = field("Отпуск с", "from", "date"),
+    until = field("Отпуск по", "until", "date"),
+    end = field("Увольнение с", "end", "date"),
+    shifts = field("Даты смен через запятую", "shifts", "text");
+  shifts.placeholder = "2027-01-11, 2027-01-14";
+  mode.onchange = () => (shifts.parentNode.hidden = mode.value !== "shift");
+  mode.onchange();
+  const submit = node("button", "Применить правила", "deskAction");
+  submit.type = "submit";
+  form.append(submit);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    run("members/" + person.id + "/policy", "PUT", {
+      mode: mode.value,
+      from: from.value,
+      until: until.value,
+      end: end.value,
+      shifts: shifts.value
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean),
+    });
+  };
+  box.append(
+    form,
+    node(
+      "p",
+      "Сумма лимита применяется к выбранному периоду. Правила действуют на новые заказы. В отпуске доступна только тестовая личная оплата.",
+    ),
+  );
+  return box;
 }

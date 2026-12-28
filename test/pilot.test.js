@@ -168,24 +168,108 @@ test("Admin scope, restaurant transitions, kitchen privacy and aggregate reporti
   await limit("d", staff.id, 400);
   assert.deepEqual((await me("f")).orders, []);
   assert.equal((await step("f", "accept")).statusCode, 404);
-  assert.equal((await step("o", "deliver")).statusCode, 404);
+  assert.equal((await step("o", "deliver")).statusCode, 409);
   assert.equal((await step("k", "accept")).statusCode, 403);
   assert.equal((await step("o", "accept")).statusCode, 200);
   assert.equal((await cancel("a", id)).statusCode, 409);
   const ticket = (await me("k")).orders[0];
-  assert.deepEqual(Object.keys(ticket).sort(), [
-    "date",
-    "id",
-    "lines",
-    "restaurant",
-    "status",
-  ]);
+  assert.equal(ticket.recipient, "Анна Смирнова");
+  assert.equal(ticket.total, undefined);
   assert.equal(ticket.lines[0].price, undefined);
-  assert.equal((await step("k", "pack")).statusCode, 200);
+  assert.equal((await step("k", "prepare")).statusCode, 200);
+  assert.equal((await step("k", "pack")).statusCode, 409);
+  assert.equal(
+    (await call("k", "/api/orders/" + id + "/pack", { counts: [1] }))
+      .statusCode,
+    200,
+  );
+  assert.equal((await step("o", "dispatch")).statusCode, 200);
   assert.equal((await step("o", "deliver")).statusCode, 200);
   assert.equal((await me("a")).orders[0].status, "delivered");
   assert.equal((await me("s")).summary[0].amount, 230);
   assert.equal((await me("s")).orders, undefined);
+});
+test("Delivery is frozen, complete and settled once, restricted to its site", async () => {
+  const send = (key, path, body) => call(key, "/api/" + path, body, "POST");
+  const toggle = (key, hidden) =>
+    call(key, "/api/availability", { date: draft.date, id: 0, hidden }, "PUT");
+  assert.equal((await toggle("f", true)).statusCode, 400);
+  assert.equal((await toggle("o", true)).statusCode, 200);
+  assert.equal((await send("a", "orders", draft)).statusCode, 409);
+  await toggle("o", false);
+  const big = {
+    ...draft,
+    items: [
+      { id: 1, count: 1 },
+      { id: 2, count: 1 },
+    ],
+    simulated: 50,
+  };
+  const order = (await send("a", "orders", big)).json().orders[0];
+  assert.equal(order.corporate, 400);
+  const peer = (await send("c", "orders", draft)).json().orders[0];
+  const step = (key, action, body, id = order.id) =>
+    send(key, "orders/" + id + "/" + action, body);
+  await step("o", "accept");
+  assert.equal((await send("b", "orders", draft)).statusCode, 200);
+  assert.equal((await step("k", "pack", { counts: [1, 1] })).statusCode, 409);
+  const tickets = (await step("k", "prepare")).json().orders;
+  assert.equal(tickets.length, 2);
+  assert.equal((await step("k", "pack", { counts: [1, 2] })).statusCode, 409);
+  await step("k", "pack", { counts: [1, 1] });
+  assert.equal((await step("o", "dispatch")).statusCode, 409);
+  await step("k", "pack", { counts: [1] }, peer.id);
+  await step("o", "dispatch");
+  await step("o", "deliver");
+  assert.equal((await step("c", "receive")).statusCode, 404);
+  assert.equal((await step("a", "receive")).statusCode, 200);
+  assert.equal((await step("s", "verify")).statusCode, 409);
+  assert.equal((await step("o", "submit")).statusCode, 200);
+  const verified = (await step("s", "verify")).json();
+  assert.equal(verified.registers.length, 2);
+  const { settlement } = await import("../employee/flow.js");
+  assert.deepEqual(
+    settlement([verified.registers.find((x) => x.id === order.id)]),
+    {
+      gross: 450,
+      personal: 50,
+      corporate: 400,
+      feeKop: 1350,
+      payoutKop: 43650,
+    },
+  );
+  assert.equal((await step("d", "approve")).statusCode, 200);
+  assert.equal((await step("d", "approve")).statusCode, 409);
+  assert.equal((await step("s", "payout")).statusCode, 404);
+});
+test("Invitation scope and minimum for one delivery", async () => {
+  const date = "2026-12-30",
+    value = { ...draft, date };
+  const min = () => call("o", "/api/minimum", { date, amount: 5000 }, "PUT");
+  assert.equal((await min()).statusCode, 200);
+  const id = (await call("a", "/api/orders", value)).json().orders[0].id;
+  const path = "/api/orders/" + id + "/";
+  assert.equal((await min()).statusCode, 409);
+  assert.equal(
+    (await call("a", path + "invite", { login: "peer" })).statusCode,
+    200,
+  );
+  assert.equal(
+    (await call("b", "/api/orders", { ...value, join: id })).statusCode,
+    403,
+  );
+  const peer = await call("c", "/api/orders", { ...value, join: id });
+  assert.equal(peer.statusCode, 200, peer.body);
+  assert.equal(peer.json().orders[0].party, id);
+  assert.equal(
+    (await call("o", path + "accept", undefined, "POST")).statusCode,
+    409,
+  );
+  assert.equal(
+    (await call("o", path + "release", undefined, "POST")).statusCode,
+    200,
+  );
+  assert.equal((await call("c")).json().orders.length, 0);
 });
 test("Session cookie, logout, login limits and cross-origin checks", async () => {
   assert.equal(
@@ -223,4 +307,88 @@ test("Session cookie, logout, login limits and cross-origin checks", async () =>
   await call("a", "/api/logout", undefined, "POST");
   assert.equal((await call("a")).statusCode, 401);
   assert.equal((await login("staff", "wrong")).statusCode, 429);
+});
+test("Policy periods, company reserve and replay-safe test credit", async () => {
+  const { budget } = await import("../employee/benefits.js");
+  const person = { allowance: 500, policy: { mode: "week" } };
+  assert.equal(
+    budget(person, "2026-12-29", [{ date: "2026-12-28", corporate: 400 }])
+      .available,
+    100,
+  );
+  const get = async () => (await call("d")).json();
+  const id = (await get()).people.find((x) => x.name === "Тест").id;
+  const policy = {
+    mode: "daily",
+    from: draft.date,
+    until: draft.date,
+    end: "",
+    shifts: [],
+  };
+  const change = (body) =>
+    call("d", "/api/members/" + id + "/policy", body, "PUT");
+  assert.equal((await change(policy)).statusCode, 200);
+  assert.equal((await call("c", "/api/orders", draft)).statusCode, 409);
+  assert.equal(
+    (await change({ ...policy, from: "", until: "" })).statusCode,
+    200,
+  );
+  const start = (await get()).balance.free;
+  for (let i = 0; i < 2; i++)
+    assert.equal(
+      (
+        await call("d", "/api/credits", {
+          ref: "test-123456789012345",
+          amount: 100,
+        })
+      ).statusCode,
+      200,
+    );
+  assert.equal((await get()).balance.free, start + 100);
+  assert.equal((await call("c", "/api/orders", draft)).statusCode, 200);
+  assert.equal((await get()).balance.reserved, 230);
+  assert.equal((await get()).balance.free, start - 130);
+  assert.equal(
+    (await call("c", "/api/orders", { ...draft, date: "2026-12-29" }))
+      .statusCode,
+    200,
+  );
+  const week = { ...policy, mode: "week", from: "", until: "" };
+  assert.equal((await change(week)).statusCode, 409);
+  const limit = (value) =>
+    call("d", "/api/members/" + id + "/limit", { value }, "PUT");
+  assert.equal((await limit(500)).statusCode, 200);
+  assert.equal((await change(week)).statusCode, 200);
+  assert.equal((await limit(450)).statusCode, 409);
+});
+
+import { importStaff } from "../backend/pilot/import.js";
+test("Staff import is atomic, only creates staff and rejects duplicates", async () => {
+  const entry = {
+    name: "Тест",
+    office: "Цех",
+    company: "Маяк",
+    allowance: 250,
+    login: "batch01",
+  };
+  const save = (values) => assert.ok(values.batch01.length >= 20);
+  await assert.rejects(
+    importStaff(db, [entry, { ...entry, login: "admin" }], save),
+    /Логин занят/,
+  );
+  await assert.rejects(
+    importStaff(db, [{ ...entry, role: "admin" }], save),
+    /Проверьте/,
+  );
+  await assert.rejects(
+    importStaff(db, [entry], () => {
+      throw Error("disk");
+    }),
+    /disk/,
+  );
+  await importStaff(db, [entry], save);
+  assert.deepEqual(
+    await rows(db, "SELECT role,allowance FROM members WHERE login='batch01'"),
+    [{ role: "staff", allowance: 250 }],
+  );
 });

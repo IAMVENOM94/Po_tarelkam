@@ -10,6 +10,7 @@ export const profiles = [
   ["service", "Оператор сервиса", "service", null, null],
 ];
 const extraVenues = [
+  ["peer", "Илья Новиков", "staff", "Маяк", null],
   ["home", "Домашняя столовая", "owner", null, 1],
   ["home-kitchen", "Домашняя · кухня", "kitchen", null, 1],
   ["green", "Зелёная кухня", "owner", null, 2],

@@ -883,3 +883,205 @@ dialog {
     width: 80px;
   }
 }
+.inventory {
+  margin-top: 16px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 18px;
+}
+.inventory summary {
+  cursor: pointer;
+  font-weight: 800;
+  font-size: 18px;
+}
+.inventoryList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  column-gap: 30px;
+  margin-top: 16px;
+}
+.stockRow {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.stockRow img {
+  object-fit: cover;
+  width: 54px;
+  height: 54px;
+  border-radius: 12px;
+}
+.stockRow button {
+  margin-left: auto;
+}
+.stockRow p,
+.inventory > p {
+  font-size: 13px;
+  color: #636c66;
+}
+.stopSale {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: #ffede2;
+  color: #993819;
+}
+.ticket .groupLabel {
+  color: #165c43;
+  font-weight: 800;
+}
+@media (max-width: 480px) {
+  .inventory {
+    padding: 12px;
+  }
+  .inventory summary {
+    font-size: 16px;
+  }
+  .stockRow img {
+    width: 40px;
+    height: 40px;
+  }
+  .stockRow {
+    gap: 8px;
+  }
+  .price .sold {
+    font-size: 11px;
+  }
+  .personTabs button {
+    font-size: 12px;
+  }
+  .price {
+    gap: 4px;
+  }
+}
+
+.batch {
+  padding: 22px;
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #fff;
+}
+.batch p {
+  margin: 7px 0;
+  color: #55695f;
+  line-height: 1.6;
+}
+.batchControls {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.paperBtn {
+  background: #f5f1e9;
+  padding: 10px 14px;
+  border-radius: 12px;
+}
+.plan {
+  padding: 16px;
+  background: #e9f2e9;
+  border-radius: 14px;
+  margin-top: 15px;
+}
+.pack {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px dashed #cad2ca;
+}
+.pack label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.pack input {
+  width: 22px;
+  height: 22px;
+  accent-color: #17513d;
+  margin: 0;
+}
+.paper {
+  display: none;
+}
+@media print {
+  body > *:not(.paper) {
+    display: none !important;
+  }
+  .paper {
+    display: block;
+    padding: 6mm;
+  }
+  .paper p {
+    margin-top: 10px;
+  }
+}
+.funds {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  margin: 16px 0;
+}
+.funds div {
+  padding: 16px 14px;
+  background: #fff;
+  border-radius: 16px;
+}
+.funds strong {
+  font-size: 20px;
+}
+.funds div:last-child {
+  background: #174b39;
+  color: white;
+}
+.policy {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.policy summary {
+  cursor: pointer;
+  color: #20543e;
+}
+.policy form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 15px;
+  margin: 16px 0;
+  align-items: end;
+}
+.policy form label {
+  min-width: 0;
+}
+.policy form input,
+.policy form select,
+.accountBox input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  font: inherit;
+  padding: 10px 9px;
+  margin: 6px 0 0;
+  background: #fff;
+  color: inherit;
+  height: 45px;
+}
+.accountBox input {
+  max-width: 190px;
+  margin: 0;
+}
+@media (max-width: 700px) {
+  .funds {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  .funds strong {
+    font-size: 17px;
+  }
+}

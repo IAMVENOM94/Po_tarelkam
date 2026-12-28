@@ -24,3 +24,28 @@ CREATE TABLE IF NOT EXISTS events (
  id serial PRIMARY KEY, actor integer NOT NULL REFERENCES members(id),
  action text NOT NULL, target integer NOT NULL, created timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE lunches ADD COLUMN IF NOT EXISTS flow jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE lunches ADD COLUMN IF NOT EXISTS corporate integer;
+UPDATE lunches SET corporate=total WHERE corporate IS NULL;
+ALTER TABLE lunches ALTER COLUMN corporate SET NOT NULL;
+ALTER TABLE lunches ADD COLUMN IF NOT EXISTS recipient text;
+UPDATE lunches SET recipient=members.name FROM members WHERE lunches.employee=members.id AND recipient IS NULL;
+CREATE INDEX IF NOT EXISTS delivery_key ON lunches(restaurant,date,company,office);
+CREATE TABLE IF NOT EXISTS unavailable (
+ restaurant integer NOT NULL, date date NOT NULL, dish integer NOT NULL,
+ PRIMARY KEY(restaurant,date,dish)
+);
+ALTER TABLE members ADD COLUMN IF NOT EXISTS policy jsonb NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS demo_credit (
+ company text NOT NULL, ref text NOT NULL, amount integer NOT NULL CHECK(amount>0),
+ PRIMARY KEY(company,ref)
+);
+CREATE TABLE IF NOT EXISTS lunch_invites(
+ origin integer REFERENCES lunches(id) ON DELETE CASCADE,
+ colleague integer REFERENCES members(id),PRIMARY KEY(origin,colleague)
+);
+ALTER TABLE lunches ADD COLUMN IF NOT EXISTS party integer;
+CREATE TABLE IF NOT EXISTS thresholds (
+ restaurant integer, date date, amount integer NOT NULL CHECK(amount>=0), PRIMARY KEY(restaurant,date)
+);

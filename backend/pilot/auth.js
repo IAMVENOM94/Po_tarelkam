@@ -83,7 +83,7 @@ export async function registerAuth(app, db, clock) {
     if (!token) reject("Войдите в кабинет", 401);
     const user = await one(
       db,
-      `SELECT m.id,m.name,m.company,m.office,m.role,m.restaurant,m.allowance
+      `SELECT m.id,m.name,m.company,m.office,m.role,m.restaurant,m.allowance,m.policy
  FROM members m JOIN sessions s ON s.member=m.id WHERE s.digest=$1 AND s.expires>$2 AND m.enabled`,
       digest(token),
       clock().getTime(),

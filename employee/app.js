@@ -37,14 +37,12 @@ let state,
   r = 0,
   cat = "Все",
   pending = false;
+let selectedInvite = null;
 const favs = new Set(),
   carts = {};
 const key = () => state.dates[day] + "-" + r;
 const getCart = () => (carts[key()] ??= {});
-const used = () =>
-  state.orders
-    .filter((o) => o.date === state.dates[day])
-    .reduce((s, o) => s + o.total, 0);
+const used = () => state.budgets[day].cap - state.budgets[day].available;
 const exists = () =>
   state.orders.some((o) => o.date === state.dates[day] && o.restaurant === r);
 const label = (date) =>
@@ -145,7 +143,11 @@ function historyView() {
   for (const o of state.orders) {
     const p = document.createElement("p");
     p.textContent =
-      statuses[o.status] +
+      (o.flow?.received
+        ? "Получен"
+        : o.flow?.sent && o.status === "ready"
+          ? "В пути"
+          : statuses[o.status]) +
       " · " +
       label(o.date) +
       " · " +
@@ -155,8 +157,56 @@ function historyView() {
       " — " +
       o.total +
       " руб.";
+    p.textContent +=
+      "\nКомпания: " +
+      o.corporate +
+      " руб. · Личная часть: " +
+      (o.total - o.corporate) +
+      " руб.";
     modal.lastChild.before(p);
+    if (o.status === "delivered" && !o.flow?.received) {
+      const receive = document.createElement("button");
+      receive.textContent = "Подтвердить получение №" + o.id;
+      receive.onclick = async () => {
+        try {
+          render(await api("orders/" + o.id + "/receive", "POST"));
+          modal.close();
+          historyView();
+        } catch (err) {
+          alert(err.message);
+        }
+      };
+      modal.lastChild.before(receive);
+    }
+    if (o.party) p.textContent = "Вместе №" + o.party + " · " + p.textContent;
     if (o.status === "new" && state.dates.includes(o.date)) {
+      if (!o.party || o.party === o.id) {
+        const invite = document.createElement("button");
+        invite.textContent = "Пригласить коллегу к №" + o.id;
+        invite.onclick = async () => {
+          const login = prompt(
+            "Логин коллеги на вашей площадке, например peer",
+          );
+          if (!login?.trim()) return;
+          try {
+            render(
+              await api("orders/" + o.id + "/invite", "POST", {
+                login: login.trim(),
+              }),
+            );
+            modal.close();
+            popup(
+              "Приглашение создано",
+              [],
+              null,
+              "Коллега увидит его при обновлении меню. Каждый сам выбирает блюда и подтверждает доплату.",
+            );
+          } catch (e) {
+            alert(e.message);
+          }
+        };
+        modal.lastChild.before(invite);
+      }
       const b = document.createElement("button");
       b.textContent = "Отменить заказ №" + o.id;
       b.onclick = () => {
@@ -178,12 +228,36 @@ async function send(id) {
     id: Number(id),
     count,
   }));
+  const simulated = Math.max(
+    0,
+    items.reduce((sum, x) => sum + menu[x.id][1] * x.count, 0) -
+      Math.max(0, state.limit - used()),
+  );
+  const join = state.invitations.find(
+    (x) => x.id === selectedInvite && x.date === date && x.restaurant === r,
+  )?.id;
+  if (
+    !id &&
+    simulated &&
+    !confirm(
+      "Подтвердить тестовую доплату " +
+        simulated +
+        " руб.? Реального списания не будет.",
+    )
+  )
+    return;
   pending = true;
   screen.inert = true;
   try {
     const next = id
       ? await api("orders/" + id, "DELETE")
-      : await api("orders", "POST", { date, restaurant, items });
+      : await api("orders", "POST", {
+          date,
+          restaurant,
+          items,
+          simulated,
+          join,
+        });
     if (!id) delete carts[cartKey];
     render(next);
     if (basket.classList.contains("open")) toggleCart();
@@ -226,7 +300,7 @@ function note(title) {
     title === "Оплата"
       ? "Компания оплачивает до " +
           state.limit +
-          " руб. в день. Доплата пока недоступна."
+          " руб. по правилам группы. Доплата в тестовом режиме."
       : state.office,
   );
 }
@@ -318,7 +392,17 @@ function change(i, n) {
   if (!c[i]) delete c[i];
   draw();
 }
+const unavailable = (i) => state.soldOut?.[state.dates[day] + ":" + i];
 function qty(i) {
+  if (unavailable(i))
+    return getCart()[i]
+      ? '<button class="removeDish" data-change="' +
+          i +
+          '" data-step="-' +
+          getCart()[i] +
+          '">Убрать</button>'
+      : '<span class="sold">Нет в наличии</span>';
+
   return getCart()[i]
     ? '<div class="qty"><button aria-label="Уменьшить" data-change="' +
         i +
@@ -335,6 +419,41 @@ function pic(i) {
   return menu[i][3] === null ? "brand-mark.png" : photos[menu[i][3]];
 }
 function draw() {
+  const area = document.getElementById("invites");
+  area.replaceChildren();
+  const amount = state.minimums[state.dates[day] + ":" + r];
+  if (amount) area.textContent = "Минимум всей поставки: " + amount + " руб.";
+  for (const invite of state.invitations) {
+    if (
+      state.orders.some(
+        (o) => o.date === invite.date && o.restaurant === invite.restaurant,
+      )
+    )
+      continue;
+    const b = document.createElement("button");
+    b.className = "paperBtn";
+    b.textContent =
+      (selectedInvite === invite.id
+        ? "Отсоединиться от №"
+        : "Присоединиться к №") +
+      invite.id +
+      " · " +
+      invite.recipient +
+      " · " +
+      names[invite.restaurant] +
+      " · " +
+      label(invite.date);
+    b.onclick = () => {
+      selectedInvite = selectedInvite === invite.id ? null : invite.id;
+      r = invite.restaurant;
+      chooseDay(dates[state.dates.indexOf(invite.date)]);
+    };
+    area.append(b);
+  }
+  const funds = state.budgets[day];
+  state.limit = funds.cap;
+  const locked =
+    funds.ended || state.closed.includes(state.dates[day] + ":" + r);
   venue.textContent = names[r];
   cats.innerHTML = [...types, ...(cat === "Избранное" ? [cat] : [])]
     .map(
@@ -404,7 +523,9 @@ function draw() {
           " руб.</b></div></div></div>",
       )
       .join("") || "Выберите блюда из меню") +
-    '<div class="budget"><div class="row"><div class="flex"><svg   class="lucide lucide-wallet"   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="currentColor"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />   <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /> </svg> Лимит на день</div><b>' +
+    '<div class="budget"><div class="row"><div class="flex"><svg   class="lucide lucide-wallet"   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="currentColor"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />   <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /> </svg> Лимит · ' +
+    funds.period +
+    "</div><b>" +
     state.limit +
     ' руб.</b></div><div class="bar"><div></div></div><p>Осталось ' +
     (available - cover) +
@@ -415,16 +536,20 @@ function draw() {
     ' руб.</b></div><div class="row total">К доплате<span>' +
     (total - cover) +
     ' руб.</span></div><button class="primary" data-action="submit" ' +
-    (!total || total > cover || exists() || pending ? "disabled" : "") +
+    (locked || !total || ids.some(unavailable) || exists() || pending
+      ? "disabled"
+      : "") +
     '>Оформить заказ <svg   class="lucide lucide-arrow-right"   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="currentColor"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <path d="M5 12h14" />   <path d="m12 5 7 7-7 7" /> </svg></button>';
   basket.querySelector(".bar div").style.width =
     (100 * (used() + cover)) / Math.max(1, state.limit) + "%";
-  if (total > cover || exists()) {
+  if (locked || ids.some(unavailable) || exists()) {
     const p = document.createElement("p");
     p.className = "blocked";
-    p.textContent = exists()
-      ? "Заказ уже оформлен. См. «Мои заказы»."
-      : "Лимит превышен. Доплата пока недоступна.";
+    p.textContent = locked
+      ? "Приём закрыт"
+      : exists()
+        ? "Заказ уже оформлен. См. «Мои заказы»."
+        : "Уберите недоступные блюда.";
     basket.lastChild.before(p);
   }
   cartBtn.innerHTML =
