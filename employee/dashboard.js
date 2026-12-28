@@ -43,7 +43,7 @@ export function dashboard(initial, api, logout) {
     filter = "";
   const notice = node("p", null, "deskNotice");
   notice.setAttribute("role", "status");
-  async function run(url = "me", method = "GET", body) {
+  async function run(url = "me", method = "GET", body, feedback) {
     root.inert = true;
     try {
       const next = await api(url, method, body);
@@ -51,12 +51,26 @@ export function dashboard(initial, api, logout) {
         location.reload();
         return;
       }
+      const accepted = url.match(/^orders\/(\d+)\/accept$/);
       data = next;
       draw();
+      if (accepted) {
+        const result = root.querySelector(
+          '[data-order="' + accepted[1] + '"] .kitchenState',
+        );
+        if (result) {
+          result.tabIndex = -1;
+          result.focus({ preventScroll: true });
+          result.scrollIntoView?.({ block: "center" });
+        }
+      }
       notice.textContent =
         method === "GET" ? "Данные обновлены" : "Изменения сохранены";
     } catch (err) {
       notice.textContent = err.message;
+      if (feedback)
+        feedback.textContent =
+          err.message + " Нажмите «Обновить», чтобы сверить заказы.";
     } finally {
       root.inert = false;
     }
@@ -398,13 +412,21 @@ function batches(main, data, visible, run, filter) {
   };
   const heading = node("h2", title[role]);
   let count = 0;
-  for (const orders of grouped.values()) {
+  const groups = [...grouped.values()];
+  if (role === "owner")
+    groups.sort(
+      (a, b) =>
+        Number(b[0].status === "new") - Number(a[0].status === "new") ||
+        a[0].date.localeCompare(b[0].date),
+    );
+  for (const orders of groups) {
     const o = orders[0],
       flow = o.flow ?? {},
       stage = flow.docs ?? o.stage ?? 0;
     if (role === "admin" && stage < 2) continue;
     if (!count++) main.append(heading);
     const box = node("article", null, "batch");
+    box.dataset.order = String(o.id);
     const headingText = restaurants[o.restaurant] + " · " + date(o.date);
     const address = o.company + " · " + o.office;
     const label = headingText + " · " + address;
@@ -488,42 +510,70 @@ function batches(main, data, visible, run, filter) {
         const missing =
           (data.minimums[o.date + ":" + o.restaurant] || 0) -
           orders.reduce((sum, x) => sum + x.total, 0);
-        if (orders.every((x) => x.status === "new") && missing > 0)
-          controls.append(
-            node("span", "До минимума ещё " + missing + " руб."),
-            button(
-              "Отменить поставку",
-              () => {
-                if (
-                  confirm("Отменить все заказы этой поставки и вернуть лимиты?")
-                )
-                  run("orders/" + o.id + "/release", "POST");
-              },
-              "paperBtn",
+        if (orders.every((x) => x.status === "new")) {
+          const short = missing > 0;
+          box.append(
+            node(
+              "strong",
+              short
+                ? "До минимума ещё " + rub(missing)
+                : "Ожидает приёма · " +
+                    rub(orders.reduce((sum, item) => sum + item.total, 0)),
             ),
           );
-        else if (orders.every((x) => x.status === "new"))
-          controls.append(
-            button(
-              "Закрыть приём и передать на кухню",
-              () => {
-                if (
-                  confirm(
-                    "Зафиксировать состав поставки? Новые заказы и отмены станут недоступны.",
-                  )
-                )
-                  run("orders/" + o.id + "/accept", "POST");
-              },
-              "deskAction",
-            ),
+          const open = button(
+            short ? "Отменить поставку" : "Закрыть приём и передать на кухню",
+            () => {
+              const message = node(
+                "p",
+                short
+                  ? "Отменить все заказы поставки и вернуть лимиты?"
+                  : "Приём и отмена заказов на эту поставку закроются. Передать все пакеты на кухню?",
+              );
+              message.className = "batchPrompt";
+              message.setAttribute("role", "status");
+              const submit = button(
+                short ? "Подтвердить отмену" : "Подтвердить передачу",
+                async () => {
+                  if (submit.disabled) return;
+                  submit.disabled = true;
+                  back.disabled = true;
+                  message.textContent = short
+                    ? "Отменяем поставку…"
+                    : "Передаём заказы на кухню…";
+                  await run(
+                    "orders/" + o.id + (short ? "/release" : "/accept"),
+                    "POST",
+                    undefined,
+                    message,
+                  );
+                  submit.disabled = false;
+                  back.disabled = false;
+                },
+                "deskAction",
+              );
+              const back = button(
+                "Назад",
+                () => {
+                  controls.replaceChildren(open);
+                  open.focus();
+                },
+                "paperBtn",
+              );
+              controls.replaceChildren(message, submit, back);
+              submit.focus();
+            },
+            short ? "paperBtn" : "deskAction",
           );
-        else if (orders.every((x) => x.status === "ready")) {
+          controls.append(open);
+        } else if (orders.every((x) => x.status === "ready")) {
           if (flow.sent) action("Подтвердить доставку", "deliver");
           else action("Отправить поставку", "dispatch");
         } else if (orders.every((x) => x.status === "delivered")) {
           if (!stage) action("Передать реестр", "submit");
         } else
           box.append(
+            node("strong", "Передано на кухню · Приём закрыт", "kitchenState"),
             node(
               "p",
               "Собрано пакетов: " +

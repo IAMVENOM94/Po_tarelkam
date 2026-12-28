@@ -1128,3 +1128,19 @@ dialog {
 .batch.policy form label[hidden] {
   display: none;
 }
+
+.batchControls .batchPrompt {
+  flex-basis: 100%;
+  margin: 0;
+  color: #273d32;
+}
+.kitchenState {
+  display: block;
+  color: #17543e;
+}
+.batchControls button {
+  white-space: normal;
+  min-height: 44px;
+  height: auto;
+  max-width: 100%;
+}
