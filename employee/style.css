@@ -733,3 +733,153 @@ dialog {
 .surcharge {
   font-size: 14px;
 }
+.login {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 32px;
+  width: min(92%, 420px);
+}
+.login input {
+  margin: 8px 0 20px;
+}
+#error,
+.deskNotice {
+  color: #a63a23;
+}
+#error:empty {
+  display: none;
+}
+#desk main {
+  padding-bottom: 70px;
+}
+.deskHero {
+  border-radius: 24px;
+  padding: 32px;
+  color: #fff;
+  background:
+    radial-gradient(
+      circle at 90% 30%,
+      transparent 0 85px,
+      #ffffff14 86px 88px,
+      transparent 89px 112px,
+      #ffffff14 113px 115px,
+      transparent 116px
+    ),
+    #123f32;
+}
+.deskHero h1 {
+  font-size: clamp(26px, 4vw, 48px);
+  letter-spacing: -0.04em;
+  margin: 10px 0;
+}
+.deskHero p:first-child {
+  color: #ffe1a7;
+}
+.deskTools {
+  margin: 20px 0;
+}
+.deskTools select,
+.deskTools button,
+#desk header button {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 16px;
+  background: white;
+  font: inherit;
+  color: inherit;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+.metrics article,
+.ticket {
+  padding: 22px;
+}
+.metrics article strong {
+  display: block;
+  font-size: clamp(18px, 3vw, 32px);
+  margin-top: 7px;
+  letter-spacing: -0.03em;
+}
+.metrics article:first-child {
+  background: #ffebcf;
+}
+.metrics article:last-child,
+.pillStatus {
+  background: #e2f1e4;
+  color: #164c3b;
+}
+.deskNotice {
+  margin-top: 16px;
+}
+#desk h2 {
+  margin: 28px 0 14px;
+  font-size: 22px;
+}
+.ticket {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ticket .flex {
+  flex-wrap: wrap;
+}
+.ticket p {
+  margin-top: 5px;
+  color: #636c66;
+}
+.ticket input {
+  width: 105px;
+  background: #faf8f3;
+  margin: 0;
+  padding: 10px;
+}
+.deskAction,
+.pillStatus {
+  padding: 10px 15px;
+  border-radius: 12px;
+}
+.deskAction {
+  background: var(--green);
+  color: white;
+}
+@media (max-width: 620px) {
+  .metrics {
+    gap: 7px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metrics article {
+    padding: 14px;
+    font-size: 13px;
+    border-radius: 16px;
+  }
+  .metrics article:first-child {
+    grid-column: span 2;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .metrics article strong {
+    margin: 0;
+  }
+  .deskHero {
+    padding: 22px;
+  }
+  .ticket {
+    padding: 16px;
+    font-size: 14px;
+  }
+  .deskAction,
+  .pillStatus {
+    padding: 9px 11px;
+  }
+  .ticket input {
+    width: 80px;
+  }
+}

@@ -2,7 +2,16 @@ import Fastify from "fastify";
 import serve from "@fastify/static";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { catalog, restaurants, schedule, store } from "./orders.js";
+import {
+  catalog,
+  restaurants,
+  create,
+  cancel,
+  advance,
+  steps,
+  view,
+  setLimit,
+} from "./orders.js";
 
 const object = (properties) => ({
   type: "object",
@@ -21,16 +30,17 @@ const body = object({
     items: object({ id: integer(0, catalog.length - 1), count: integer(1, 9) }),
   },
 });
-export function build({
-  file = ":memory:",
-  accounts = new Map(),
-  clock = () => new Date(),
-} = {}) {
+import cookie from "@fastify/cookie";
+import rateLimit from "@fastify/rate-limit";
+import { registerAuth } from "./auth.js";
+import { reject } from "./database.js";
+export async function build({ db, clock = () => new Date() }) {
   const app = Fastify({
     bodyLimit: 4096,
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false } },
   });
-  const db = store(file);
+  await app.register(cookie);
+  await app.register(rateLimit, { global: false });
   app.addHook("onClose", async () => db.close());
   app.addHook("onRequest", async (req, res) => {
     res.headers({
@@ -41,6 +51,8 @@ export function build({
         "default-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
     });
     if (
+      (!["GET", "HEAD"].includes(req.method) &&
+        req.headers["x-plates"] !== "1") ||
       !["localhost", "127.0.0.1"].includes(req.hostname) ||
       (req.headers.origin && req.headers.origin !== "http://" + req.host)
     )
@@ -48,16 +60,14 @@ export function build({
   });
   app.setErrorHandler((err, req, res) => {
     const code = err.statusCode || 500;
-    res
-      .code(code)
-      .send({
-        error:
-          code >= 500
-            ? "Ошибка сервера"
-            : err.validation
-              ? "Некорректный запрос"
-              : err.message,
-      });
+    res.code(code).send({
+      error:
+        code >= 500
+          ? "Ошибка сервера"
+          : err.validation
+            ? "Некорректный запрос"
+            : err.message,
+    });
   });
   app.register(serve, {
     root: fileURLToPath(new URL("../../employee/", import.meta.url)),
@@ -73,47 +83,56 @@ export function build({
       res.type(name.endsWith("png") ? "image/png" : "image/jpeg").send(image),
     );
   }
+  const authorize = await registerAuth(app, db, clock);
   app.register(
     async (api) => {
-      api.decorateRequest("employee", null);
-      api.addHook("onRequest", async (req, res) => {
-        const token = /^Bearer ([a-f0-9]{64})$/.exec(
-          req.headers.authorization || "",
-        )?.[1];
-        const user = token && accounts.get(token);
-        if (!user || !(user.expires > clock().getTime()))
-          return res
-            .code(401)
-            .send({ error: "Введите действующий код доступа" });
-        if (user.role !== "staff")
-          return res.code(403).send({ error: "Нет доступа" });
-        req.employee = user;
+      api.decorateRequest("user", null);
+      api.addHook("onRequest", authorize);
+      const allow = (role) => async (req) => {
+        if (req.user.role !== role) reject("Нет доступа", 403);
+      };
+      const current = (req) => view(db, req.user, clock);
+      const id = (req) => {
+        if (!/^[1-9]\d{0,8}$/.test(req.params.id)) reject("Не найдено", 404);
+        return Number(req.params.id);
+      };
+      api.get("/me", current);
+      api.post(
+        "/orders",
+        { onRequest: allow("staff"), schema: { body } },
+        async (req) => {
+          await create(db, req.user, req.body, clock);
+          return current(req);
+        },
+      );
+      api.delete("/orders/:id", { onRequest: allow("staff") }, async (req) => {
+        await cancel(db, req.user, id(req), clock);
+        return current(req);
       });
-      function view(req) {
-        const { name, limit, office } = req.employee;
-        return {
-          name,
-          limit,
-          office,
-          catalog,
-          restaurants,
-          dates: schedule(clock()),
-          orders: db.own(req.employee),
-        };
+      for (const [action, [role]] of Object.entries(steps)) {
+        api.post(
+          "/orders/:id/" + action,
+          { onRequest: allow(role) },
+          async (req) => {
+            await advance(db, req.user, id(req), action);
+            return current(req);
+          },
+        );
       }
-      api.get("/me", async (req) => view(req));
-      api.post("/orders", { schema: { body } }, async (req) => {
-        db.create(req.employee, req.body, clock());
-        return view(req);
-      });
-      api.delete("/orders/:id", async (req, res) => {
-        if (!/^[1-9]\d{0,14}$/.test(req.params.id))
-          return res.code(404).send({ error: "Заказ не найден" });
-        db.cancel(req.employee, Number(req.params.id), clock());
-        return view(req);
-      });
+      api.put(
+        "/members/:id/limit",
+        {
+          onRequest: allow("admin"),
+          schema: { body: object({ value: integer(0, 100000) }) },
+        },
+        async (req) => {
+          await setLimit(db, req.user, id(req), req.body.value, clock);
+          return current(req);
+        },
+      );
     },
     { prefix: "/api" },
   );
+  await app.ready();
   return app;
 }

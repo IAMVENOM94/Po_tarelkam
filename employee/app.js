@@ -30,7 +30,6 @@ const types = [
   "Десерты",
 ];
 let state,
-  token = "",
   menu,
   dates,
   names,
@@ -62,15 +61,17 @@ function escapeText(value) {
   span.textContent = value;
   return span.innerHTML;
 }
+let member;
 async function api(path, method = "GET", body) {
-  const headers = { Authorization: "Bearer " + token };
+  const headers = { "X-Plates": "1" };
+  if (member) headers["X-Plates-Member"] = String(member);
   if (body) headers["Content-Type"] = "application/json";
   const res = await fetch("/api/" + path, {
     method,
     headers,
     body: JSON.stringify(body),
   });
-  if (res.status === 401 && !screen.hidden) {
+  if (res.status === 401 && login.hidden) {
     location.reload();
     return;
   }
@@ -100,18 +101,36 @@ function render(next) {
     .forEach((x) => (x.textContent = state.office));
   chooseDay(dates[Math.max(0, state.dates.indexOf(previous))]);
 }
+import { dashboard, statuses } from "./dashboard.js";
+async function logout() {
+  try {
+    await api("logout", "POST");
+    location.reload();
+  } catch (err) {
+    alert("Не удалось выйти. Повторите попытку.");
+  }
+}
+function openCabinet(next) {
+  member = next.member;
+  if (next.role === "staff") {
+    render(next);
+    screen.hidden = false;
+  } else dashboard(next, api, logout);
+  login.hidden = true;
+}
 login.onsubmit = async (e) => {
   e.preventDefault();
-  token = code.value.trim();
-  code.value = "";
   login.querySelector("button").disabled = true;
+  const password = code.value;
+  code.value = "";
   try {
-    render(await api("me"));
-    login.hidden = true;
-    screen.hidden = false;
+    await api("login", "POST", {
+      login: el("username").value.trim(),
+      password,
+    });
+    openCabinet(await api("me"));
   } catch (err) {
     error.textContent = err.message;
-    token = "";
   } finally {
     login.querySelector("button").disabled = false;
   }
@@ -126,6 +145,8 @@ function historyView() {
   for (const o of state.orders) {
     const p = document.createElement("p");
     p.textContent =
+      statuses[o.status] +
+      " · " +
       label(o.date) +
       " · " +
       names[o.restaurant] +
@@ -135,7 +156,7 @@ function historyView() {
       o.total +
       " руб.";
     modal.lastChild.before(p);
-    if (state.dates.includes(o.date)) {
+    if (o.status === "new" && state.dates.includes(o.date)) {
       const b = document.createElement("button");
       b.textContent = "Отменить заказ №" + o.id;
       b.onclick = () => {
@@ -170,7 +191,7 @@ async function send(id) {
       id ? "Заказ отменён" : "Заказ сохранён",
       [],
       null,
-      "Локальный пилот. В ресторан данные не передаются.",
+      "Тестовый заказ. Реальная доставка отключена.",
     );
   } catch (err) {
     try {
@@ -195,7 +216,7 @@ function note(title) {
     return popup(
       state.name,
       ["Выйти"],
-      () => location.reload(),
+      logout,
       "Локальный пилот · " + state.office,
     );
   popup(
@@ -417,4 +438,10 @@ function fav(i) {
   if (favs.has(i)) favs.delete(i);
   else favs.add(i);
   draw();
+}
+
+try {
+  openCabinet(await api("me"));
+} catch (err) {
+  if (err.message !== "Войдите в кабинет") error.textContent = err.message;
 }

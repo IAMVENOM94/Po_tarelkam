@@ -9,17 +9,24 @@
     <form class="login" id="login">
       <img alt="" src="brand-mark.png" />
       <h1>По тарелкам</h1>
-      <p>Кабинет сотрудника · локальный пилот</p>
+      <p>Вход в личный кабинет</p>
       <label
-        >Код доступа<input
-          autocomplete="off"
+        >Логин<input
+          id="username"
+          autocomplete="username"
+          required
+          maxlength="80" /></label
+      ><label
+        >Пароль<input
+          autocomplete="current-password"
           type="password"
           id="code"
           required
-          maxlength="64" /></label
+          maxlength="128" /></label
       ><button class="primary">Войти</button>
       <p id="error" role="alert"></p>
     </form>
+    <div id="desk" hidden></div>
     <div id="screen" hidden>
       <header>
         <div class="logo flex"><img src="brand-mark.png" />По тарелкам</div>
